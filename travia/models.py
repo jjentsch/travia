@@ -254,14 +254,14 @@ class Leg(BaseModel):
     dest_lat: float
     dest_lon: float
     duration: str = Field(description="e.g. '8h 40m'.")
-    note: str = Field(description="At most 6 words, e.g. 'overnight, lie-flat seats'.")
+    note: str = Field(description="At most 6 words, e.g. 'Overnight, lie-flat seats'.")
 
 
 class Spot(BaseModel):
     """A real, named place that can be looked up on Google Maps."""
     name: str = Field(description="Exact real name of the place.")
     place_query: str = Field(description="Google Maps search text that finds exactly this place, e.g. 'Le Sirenuse Positano'.")
-    kind: str = Field(description="2 or 3 words, e.g. 'seafood trattoria', 'sunset sailing'.")
+    kind: str = Field(description="2 or 3 words, e.g. 'Seafood trattoria', 'Sunset sailing'.")
     blurb: str = Field(description="At most 10 words.")
     latitude: float
     longitude: float
@@ -269,12 +269,12 @@ class Spot(BaseModel):
 
 class Room(BaseModel):
     name: str = Field(description="Room or suite category as the hotel names it.")
-    features: list[str] = Field(description="3 features, each 1 to 4 words, e.g. 'private plunge pool'.")
+    features: list[str] = Field(description="3 features, each 1 to 4 words, e.g. 'Private plunge pool'.")
 
 
 class HotelStay(BaseModel):
     hotel: Spot
-    style: str = Field(description="2 or 3 words, e.g. 'cliffside palazzo'.")
+    style: str = Field(description="2 or 3 words, e.g. 'Cliffside palazzo'.")
     features: list[str] = Field(description="3 or 4 signature features, each 1 to 4 words.")
     rooms: list[Room] = Field(description="2 room categories worth booking, best first.")
     dining: list[str] = Field(description="2 or 3 restaurants or bars inside the hotel, as 'Name: what it is' in at most 8 words.")
@@ -286,7 +286,7 @@ class ItineraryDay(BaseModel):
     morning: str = Field(description="At most 6 words.")
     afternoon: str = Field(description="At most 6 words.")
     evening: str = Field(description="At most 6 words.")
-    where: str = Field(default="", description="Town or area where most of the day happens, 1 to 3 words.")
+    where: str = Field(default="", description="Town or area where the traveler sleeps that night, 1 to 3 words. On a travel day, the place they arrive.")
     latitude: Optional[float] = Field(default=None, description="Latitude of that town or area.")
     longitude: Optional[float] = Field(default=None, description="Longitude of that town or area.")
 

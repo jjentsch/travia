@@ -135,6 +135,12 @@ svg.i { width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.2em; }
 .show { position: fixed; inset: var(--topbar-h, 4.1rem) 0 0 0; background: var(--bg); z-index: 10; }
 .story { position: absolute; inset: 0; display: grid; grid-template-rows: auto 1fr; grid-auto-rows: auto; gap: .6rem; padding: .7rem 1.2rem 0; }
 .story-tabs { display: flex; gap: .4rem; overflow-x: auto; scrollbar-width: none; }
+.tab.collapsed { padding: .35rem; }
+.tab.header { color: var(--ink); gap: .7rem; padding-right: 1rem; }
+.tab.header .tab-title { font-family: var(--serif); font-size: 1.15rem; font-weight: 600; max-width: 22rem; }
+.facts { display: inline-flex; gap: .9rem; padding-left: .8rem; border-left: 1px solid var(--line); color: var(--muted); font-size: .86rem; }
+.fact { display: inline-flex; gap: .3rem; align-items: center; }
+.fact svg { color: var(--gold-ink); flex: none; }
 .tab { display: inline-flex; align-items: center; gap: .5rem; border: 1px solid var(--line); background: #fff; color: var(--muted); border-radius: 99px; padding: .35rem .9rem .35rem .4rem; font: 500 .9rem var(--sans); cursor: pointer; white-space: nowrap; }
 .tab .num { width: 1.6rem; height: 1.6rem; border-radius: 50%; display: grid; place-items: center; background: var(--panel); color: var(--gold-ink); font-weight: 600; }
 .tab.on { color: var(--ink); border-color: var(--gold); }
@@ -205,9 +211,15 @@ svg.i { width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.2em; }
 .ph .ph-icon { font-size: 2.2rem; color: #b08a3e88; }
 .ph.thumb .ph-icon { font-size: 1.3rem; }
 .ph.loaded .ph-icon { display: none; }
-.ph figcaption { position: absolute; right: .5rem; bottom: .3rem; font-size: .62rem; color: #fff; text-shadow: 0 1px 2px #000a; }
+/* photo credit: a small "i" that opens the credit */
+.ph-credit { position: absolute; right: .4rem; bottom: .4rem; z-index: 1; width: 1.3rem; height: 1.3rem; padding: 0; border: 0; border-radius: 50%; background: #0000002e; color: #fffc; display: grid; place-items: center; font-size: .75rem; cursor: pointer; opacity: .55; transition: opacity .3s; }
+.ph-credit:hover, .ph-credit:focus-visible, .credit-open .ph-credit { opacity: 1; }
+.ph figcaption { display: none; position: absolute; right: 2rem; bottom: .4rem; max-width: 75%; font-size: .68rem; color: #fff; background: #000a; border-radius: 6px; padding: .15rem .45rem; }
 .ph figcaption a { color: inherit; }
-.ph.thumb figcaption, .ph:not(.loaded) figcaption { display: none; }
+.ph.credit-open figcaption { display: block; }
+.ph:not(.loaded) .ph-credit, .ph.thumb .ph-credit { display: none; }
+.tile .ph-credit { bottom: auto; top: .4rem; }
+.tile .ph figcaption { bottom: auto; top: .4rem; }
 
 /* card contents */
 ol.legs { list-style: none; padding: 0; margin: 0; display: grid; gap: .8rem; }
@@ -406,3 +418,26 @@ ol.legs .muted { font-size: .88rem; }
 dialog { background: #fff; color: var(--ink); border: 1px solid var(--line); border-radius: 18px; padding: 1.6rem; max-width: 24rem; box-shadow: var(--shadow); }
 dialog::backdrop { background: #0004; }
 dialog input { width: 100%; background: #fff; color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: .7rem; font: inherit; }
+
+/* travel-day card and day markers */
+.leg-card .leg-main { display: grid; grid-template-columns: 2.8rem 1fr; gap: .8rem; align-items: center; }
+.leg-card strong { display: block; font-size: 1.05rem; }
+.leg-time { display: inline-flex; gap: .3rem; align-items: center; font-weight: 600; color: var(--gold-ink); margin-right: .5rem; }
+.leg-icon.on { background: var(--gold); color: #fff; border-color: var(--gold); }
+.scard.travel:has(.leg-card) { width: min(22rem, 42%); }
+.why { display: flex; gap: .5rem; align-items: flex-start; color: var(--muted); font-size: .92rem; margin: 0; }
+.why svg { color: var(--gold); flex: none; margin-top: .2rem; }
+.seg { position: relative; }
+.dsup { position: absolute; top: 1px; left: 3px; font: 700 .55rem var(--sans); color: var(--gold-ink); line-height: 1; }
+/* the small map keeps no credit banner; the big map shows it as an "i" */
+.story[data-mode="place"] .story-map .maplibregl-ctrl-bottom-right { display: none; }
+@media (max-width: 800px) {
+  .story[data-mode="place"] .story-map { top: calc(100% - var(--inset-h) - var(--pad)); right: var(--pad); width: calc(100% - 2 * var(--pad)); }
+  .scard.place { grid-template-rows: minmax(0, 42%) minmax(0, 1fr); }
+  .scard.place .info { padding-bottom: calc(var(--inset-h) + var(--pad)); }
+  .story-stage { --inset-h: 5.5rem; }
+  .tab.header { flex-wrap: wrap; white-space: normal; border-radius: 16px; row-gap: .25rem; flex: 1 0 70%; }
+  .tab.header .tab-title { font-size: 1rem; max-width: none; flex: 1; text-align: left; }
+  .story-tabs { align-items: flex-start; }
+  .facts { flex-basis: 100%; border: 0; padding-left: 2.1rem; gap: .25rem .7rem; font-size: .74rem; flex-wrap: wrap; }
+}

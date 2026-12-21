@@ -81,11 +81,30 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
       const img = h("img", { src: p.url, alt: "", decoding: "async" });
       img.addEventListener("load", () => fig.classList.add("loaded"));
       fig.prepend(img);
+      // Credits stay one tap away (Google and Wikimedia ask for them) instead of printed over the photo.
       const credits = (p.attributions || []).filter((a) => a.name);
-      if (credits.length) fig.append(h("figcaption", {}, credits.map((a, i) => [i ? ", " : "", a.uri ? h("a", { href: a.uri, target: "_blank", rel: "noopener" }, a.name) : a.name])));
+      if (credits.length) {
+        const names = credits.map((a) => a.name).join(", ");
+        const cap = h("figcaption", {}, "Photo: ", credits.map((a, i) => [i ? ", " : "", a.uri ? h("a", { href: a.uri, target: "_blank", rel: "noopener" }, a.name) : a.name]));
+        const btn = h("button", { type: "button", class: "ph-credit", "aria-label": `Photo by ${names}`, title: `Photo: ${names}`,
+          onclick: (e) => { e.stopPropagation(); fig.classList.toggle("credit-open"); } }, icon("info"));
+        fig.append(btn, cap);
+      }
     })();
     return fig;
   }
+
+  /** Generated labels sometimes start lowercase ("infinity pool"); show them in sentence case. */
+const KEEP_AS_IS = new Set(["id", "variation_id", "place_query", "wikipedia_title", "mode", "activity_kinds", "verdict", "photo_query"]);
+const capFirst = (x) => (typeof x === "string" && /^[a-z]/.test(x) ? x[0].toUpperCase() + x.slice(1) : x);
+function sentenceCase(o) {
+  if (Array.isArray(o)) return o.map(sentenceCase);
+  if (typeof o === "string") return capFirst(o);
+  if (!o || typeof o !== "object") return o;
+  const out = {};
+  for (const [k, val] of Object.entries(o)) out[k] = KEEP_AS_IS.has(k) ? val : sentenceCase(val);
+  return out;
+}
 
   // Always ask for the same number of photos per kind of place, so each place is fetched once.
   const HOTEL_N = 8, SPOT_N = 3;
@@ -104,9 +123,10 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
     return best;
   };
 
-  /** Scenes follow the trip: travel to a stop (map), then that stop's hotel, rooms, food and things to do (photos),
-   *  then the next leg, and so on. Each stay goes after the leg that lands nearest to it; each restaurant and
-   *  activity goes with the nearest hotel. */
+  /** Scenes follow the days of the trip. A day you travel shows the map and the leg; the day you arrive
+   *  somewhere shows the hotel, its rooms, then the food and things to do there; other days show that day's
+   *  plan. Each stay goes with the leg that lands nearest to it; each restaurant and activity goes with the
+   *  nearest hotel. */
   function buildScenes() {
     scenes = []; optionStart = [];
     const opts = round.variations.variations;
@@ -116,9 +136,8 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
       const add = (s) => scenes.push({ vid: v.id, v, sc, oi, ...s });
       add({ kind: "overview", dur: 6, label: v.title });
       if (!sc) return;
-      const legs = sc.getting_there || [], stays = sc.stays || [];
+      const legs = sc.getting_there || [], stays = sc.stays || [], days = sc.days || [];
       const hotelAt = (st) => [st.hotel.longitude, st.hotel.latitude];
-      // Which leg lands at each stay (kept in travel order).
       let floor = -1;
       const stayLeg = stays.map((st) => {
         const i = nearest(hotelAt(st), legs, (g) => [g.dest_lon, g.dest_lat]);
@@ -134,20 +153,42 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
         return out;
       };
       const tastes = byStay(sc.tastes), eat = byStay(sc.eat_nearby), dos = byStay(sc.do_nearby);
-      const stop = (j) => {
-        const st = stays[j];
-        add({ kind: "stay", stay: j, dur: 6.5, label: st.hotel.name });
-        if (st.rooms?.length) add({ kind: "rooms", stay: j, dur: 5.5, label: `Rooms at ${st.hotel.name}` });
-        if (tastes[j].length) add({ kind: "tastes", stay: j, items: tastes[j], dur: 2 + 1.5 * tastes[j].length, label: "Tastes" });
-        if (eat[j].length) add({ kind: "eat", stay: j, items: eat[j], dur: 2 + 1.8 * eat[j].length, label: "Where to eat" });
-        if (dos[j].length) add({ kind: "do", stay: j, items: dos[j], dur: 2 + 1.8 * dos[j].length, label: "Things to do" });
+      const legShown = new Set(), stayShown = new Set();
+      const travel = (i, dayNo) => {
+        legShown.add(i);
+        const g = legs[i];
+        add({ kind: "journey", leg: i, dayNo, dur: 4.5, label: `${dayNo ? `Day ${dayNo} · ` : ""}${g.origin} to ${g.destination}`, icon: MODE_ICON[g.mode] || "route" });
       };
-      stays.forEach((_, j) => { if (stayLeg[j] < 0) stop(j); });
-      legs.forEach((g, i) => {
-        add({ kind: "journey", leg: i, dur: 4.5, label: `${g.origin} to ${g.destination}`, icon: MODE_ICON[g.mode] || "route" });
-        stays.forEach((_, j) => { if (stayLeg[j] === i) stop(j); });
+      const arrive = (j, dayNo) => {
+        stayShown.add(j);
+        for (let i = 0; i <= stayLeg[j]; i++) if (!legShown.has(i)) travel(i, dayNo);
+        const st = stays[j], pre = dayNo ? `Day ${dayNo} · ` : "";
+        add({ kind: "stay", stay: j, dayNo, dur: 6.5, label: `${pre}${st.hotel.name}` });
+        if (st.rooms?.length) add({ kind: "rooms", stay: j, dayNo, dur: 5.5, label: `${pre}Rooms at ${st.hotel.name}` });
+        if (tastes[j].length) add({ kind: "tastes", stay: j, dayNo, items: tastes[j], dur: 2 + 1.5 * tastes[j].length, label: `${pre}Tastes` });
+        if (eat[j].length) add({ kind: "eat", stay: j, dayNo, items: eat[j], dur: 2 + 1.8 * eat[j].length, label: `${pre}Where to eat` });
+        if (dos[j].length) add({ kind: "do", stay: j, dayNo, items: dos[j], dur: 2 + 1.8 * dos[j].length, label: `${pre}Things to do` });
+      };
+      // Which stay a day belongs to: by its coordinates, else by name, else the day before's.
+      const stayForDay = (d) => {
+        if (!stays.length) return -1;
+        if (Number.isFinite(d.latitude) && Number.isFinite(d.longitude)) return nearest([d.longitude, d.latitude], stays, hotelAt);
+        const w = (d.where || "").toLowerCase();
+        if (!w) return -1;
+        return stays.findIndex((st, j) => [st.hotel.name, legs[stayLeg[j]]?.destination, v.stops[j]?.name]
+          .some((n) => n && (n.toLowerCase().includes(w) || w.includes(n.toLowerCase().split(/[ ,(]/)[0]))));
+      };
+      let here = -1;
+      days.forEach((d, di) => {
+        let j = stayForDay(d);
+        if (j < 0) j = here >= 0 ? here : 0;
+        if (stays.length && !stayShown.has(j)) { arrive(j, d.day); here = j; return; }
+        here = j;
+        add({ kind: "days", day: di, dayNo: d.day, dur: 4.5, label: `Day ${d.day} · ${d.title}`, short: String(d.day) });
       });
-      (sc.days || []).forEach((d, i) => add({ kind: "days", day: i, dur: 4.5, label: `Day ${d.day}: ${d.title}`, short: String(d.day) }));
+      // Anything the days didn't reach (no days, or a stop they skipped), in travel order.
+      stays.forEach((_, j) => { if (!stayShown.has(j)) arrive(j, null); });
+      legs.forEach((_, i) => { if (!legShown.has(i)) travel(i, null); });
     });
     scenes.push({ kind: "close", dur: 0, label: "Which one?" });
     let acc = 0;
@@ -191,17 +232,16 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
           h("p", { class: "tagline" }, v.tagline),
           builtOn(v),
           h("ul", { class: "highlights" }, v.highlights.map((x) => h("li", {}, icon("star"), x))),
-          h("div", { class: "chips" },
-            chip("sun", v.best_season, "Best time"), chip("wallet", v.budget_per_person, "Budget per person"),
-            chip("plane", v.travel_effort, "Getting there"),
-            tip(h("button", { type: "button", class: "chip", "aria-label": "Why this fits" }, icon("info")), v.why_it_fits)));
+          v.why_it_fits ? h("p", { class: "why" }, icon("heart"), v.why_it_fits) : null);
       }
       case "journey": {
-        const legs = sc.getting_there;
-        return h("article", {}, label("journey", "Getting there"),
-          h("ol", { class: "legs" }, legs.map((g, i) => h("li", { class: i === s.leg ? "on" : i < s.leg ? "past" : null },
-            h("span", { class: "leg-icon" }, icon(MODE_ICON[g.mode] || "route")),
-            h("div", {}, h("strong", {}, `${g.origin} → ${g.destination}`), h("span", { class: "muted" }, [g.duration, g.note].filter(Boolean).join(" · ")))))));
+        const g = sc.getting_there[s.leg];
+        return h("article", { class: "leg-card" },
+          s.dayNo ? h("p", { class: "sec-label" }, icon("calendar"), `Day ${s.dayNo} · Travel day`) : label("journey", "Getting there"),
+          h("div", { class: "leg-main" },
+            h("span", { class: "leg-icon on" }, icon(MODE_ICON[g.mode] || "route")),
+            h("div", {}, h("strong", {}, `${g.origin} → ${g.destination}`),
+              h("span", { class: "leg-time" }, icon("clock"), g.duration || ""), g.note ? h("span", { class: "muted" }, g.note) : null)));
       }
       case "stay": {
         const st = sc.stays[s.stay];
@@ -327,7 +367,7 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
         const [ic, verb] = KIND[b.verdict] || KIND.open;
         const el = h("button", { type: "button", class: `hear ${b.verdict}${heardLabels.has(b.label) ? "" : " new"}`,
           "aria-label": `${verb}: ${b.label}. Tap to remove if that's wrong.`,
-          onclick: () => { el.classList.add("gone"); onDismiss?.(b.label); } }, icon(ic), b.label);
+          onclick: () => { el.classList.add("gone"); onDismiss?.(b.label); } }, icon(ic), capFirst(b.label));
         return tip(el, b.quote ? `“${b.quote}” · tap to remove` : "Tap to remove");
       }));
     heardLabels = new Set(sorted.map((b) => b.label));
@@ -339,10 +379,24 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
       type: "button", class: `round-pill ${r.number === round.number ? "on" : ""}`, "aria-current": r.number === round.number ? "true" : null,
       "aria-label": `Round ${r.number}`, onclick: () => r.number !== round.number && onRound?.(r),
     }, `R${r.number}`))) : null;
-    tabsEl.replaceChildren(...[trail].filter(Boolean), ...opts.map((v, i) => h("button", {
-      type: "button", class: `tab ${i === oi ? "on" : ""}`, "aria-current": i === oi ? "true" : null,
-      onclick: () => seek(scenes[optionStart[i]].start, true),
-    }, h("span", { class: "num" }, i + 1), h("span", { class: "tab-title" }, v.title))),
+    // The option on screen is a header with what matters at a glance; the others collapse to their number.
+    const facts = (v) => {
+      const travel = sumDurations((round.showcases?.[v.id]?.getting_there || []).map((g) => g.duration));
+      const f = (ic, text, name) => text ? h("span", { class: "fact", title: name }, icon(ic), h("span", {}, text)) : null;
+      return h("span", { class: "facts" },
+        f("wallet", v.budget_per_person, "Rough budget per person"),
+        f("sun", v.best_season, "Best time to go"),
+        f("plane", [travel, v.travel_effort].filter(Boolean).join(" · "), "Getting there"));
+    };
+    tabsEl.replaceChildren(...[trail].filter(Boolean), ...opts.map((v, i) => {
+      const on = i === oi, expanded = on || oi == null;
+      const b = h("button", {
+        type: "button", class: `tab ${on ? "on header" : ""} ${expanded ? "" : "collapsed"}`, "aria-current": on ? "true" : null,
+        "aria-label": expanded ? null : v.title, onclick: () => seek(scenes[optionStart[i]].start, true),
+      }, h("span", { class: "num" }, i + 1), expanded ? h("span", { class: "tab-title" }, v.title) : null, on ? facts(v) : null);
+      if (!expanded) b.title = v.title;
+      return b;
+    }),
     h("button", { type: "button", class: `tab close-tab ${oi == null ? "on" : ""}`, "aria-label": "Which one?", onclick: () => seek(total, false) }, icon("heart")));
   }
 
@@ -359,7 +413,8 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
       const b = h("button", {
         type: "button", class: `seg seg-${s.kind}`, style: `flex-grow:${s.dur}`, "data-i": from + k,
         "aria-label": s.label, onclick: () => seek(s.start, true),
-      }, h("span", { class: "fill" }), s.kind === "days" ? h("span", { class: "dnum" }, s.short) : icon(ic));
+      }, h("span", { class: "fill" }), s.kind === "days" ? h("span", { class: "dnum" }, s.short) : icon(ic),
+        s.kind !== "days" && s.dayNo && scenes[from + k - 1]?.dayNo !== s.dayNo ? h("span", { class: "dsup" }, s.dayNo) : null);
       b.title = s.label;
       return b;
     }));
@@ -411,6 +466,9 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
         m.addSource("drawn", { type: "geojson", data: empty });
         m.addLayer({ id: "route", type: "line", source: "route", paint: { "line-color": GOLD, "line-width": 2, "line-opacity": 0.35, "line-dasharray": [2, 2] } });
         m.addLayer({ id: "drawn", type: "line", source: "drawn", layout: { "line-cap": "round" }, paint: { "line-color": GOLD, "line-width": 3.5 } });
+        // Keep the map credit (OpenStreetMap, required) as a small "i" rather than a banner.
+        const collapse = () => mapEl.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
+        collapse(); m.on("resize", collapse);
         map = m;
         return map;
       } catch (e) {
@@ -632,7 +690,7 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
   });
 
   async function show(r, opts = {}) {
-    round = r;
+    round = { ...r, variations: sentenceCase(r.variations), showcases: sentenceCase(r.showcases || {}) };
     rounds = opts.rounds || [];
     setHearing(opts.hearing || []);
     document.documentElement.style.setProperty("--topbar-h", `${document.querySelector(".topbar")?.offsetHeight || 0}px`);

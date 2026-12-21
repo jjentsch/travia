@@ -240,7 +240,7 @@ def showcase(variation: Variation) -> Showcase:
                  dest_lat=b.latitude, dest_lon=b.longitude, duration="1h 15m", note="private driver")
              for a, b in zip(stops, stops[1:])]
     stays = [HotelStay(hotel=spot(f"Example Hotel {s.name}", "boutique hotel", "Sea views from every terrace", base=s),
-                       style="cliffside palazzo", features=["infinity pool", "private beach club", "lemon-garden spa"],
+                       style="Cliffside palazzo", features=["Infinity pool", "Private beach club", "Lemon-garden spa"],
                        rooms=[Room(name="Sea View Suite", features=["private terrace", "soaking tub", "sunset view"]),
                               Room(name="Garden Junior Suite", features=["garden access", "king bed", "rain shower"])],
                        dining=["La Terrazza: rooftop seafood", "Bar Limone: aperitivo at sunset"]) for s in stops]
@@ -251,15 +251,29 @@ def showcase(variation: Variation) -> Showcase:
                 spot("Grilled catch of the day", "seafood", "Straight off the boat"),
                 spot("Delizia al limone", "dessert", "Lemon cream sponge")],
         eat_nearby=[spot(f"Trattoria {i}", "seafood trattoria", "Family-run, terrace over the water", 0.005 * i, -0.004 * i) for i in range(1, 5)],
-        do_nearby=[spot(n, k, b, 0.01 * i, 0.012 * i) for i, (n, k, b) in enumerate([
+        do_nearby=[spot(n, k, b, 0.01 * i, 0.012 * i, base=stops[-1] if i > 3 else first) for i, (n, k, b) in enumerate([
             ("Private boat to a hidden cove", "boat day", "Swim stops, prosecco, no crowds"),
             ("Path of the Gods", "coastal hike", "The coast from 500 m up"),
             ("Cooking class", "hands-on lunch", "Pasta with a local nonna"),
             ("Villa gardens", "gardens", "Terraces above the sea"),
             ("Sunset aperitivo", "bar", "Spritz as the town lights up")], 1)],
         activity_kinds=["boat", "hike", "food", "culture", "nightlife"],
-        days=[ItineraryDay(day=d, title="Arrive and unwind" if d == 1 else "Coast and cove", morning="Slow breakfast on the terrace",
-                           afternoon="Boat out to a quiet cove", evening="Dinner above the harbour",
-                           where=stops[(d - 1) % len(stops)].name, latitude=stops[(d - 1) % len(stops)].latitude,
-                           longitude=stops[(d - 1) % len(stops)].longitude) for d in range(1, min(nights, 7) + 1)],
+        days=_days(stops, min(nights, 7)),
     )
+
+
+def _days(stops, total):
+    """Days in travel order: each stop for its share of nights."""
+    at = []
+    for s in stops:
+        at += [s] * max(1, s.nights or 3)
+    while len(at) < total:
+        at.append(stops[-1])
+    out = []
+    for d in range(1, total + 1):
+        s = at[d - 1]
+        arriving = d == 1 or at[d - 2] is not s
+        out.append(ItineraryDay(day=d, title=f"Arrive in {s.name}" if arriving else "Coast and cove",
+                                morning="Slow breakfast on the terrace", afternoon="Boat out to a quiet cove",
+                                evening="Dinner above the harbour", where=s.name, latitude=s.latitude, longitude=s.longitude))
+    return out
