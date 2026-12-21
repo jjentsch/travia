@@ -46,6 +46,8 @@ def _get_client():
     if _client is None:
         import anthropic
 
+        if os.environ.get("VERCEL") and not os.environ.get("ANTHROPIC_API_KEY"):
+            raise LLMError("ANTHROPIC_API_KEY is not set. Add it in the Vercel project's Environment Variables, then redeploy.")
         # Credentials: ANTHROPIC_API_KEY, or a profile from `ant auth login`.
         _client = anthropic.Anthropic()
     return _client
