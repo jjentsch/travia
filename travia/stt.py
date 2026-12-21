@@ -36,6 +36,8 @@ MODE = os.environ.get("TRAVIA_STT") or ("server" if MOCK or _server_whisper_inst
 
 class Unavailable(RuntimeError):
     pass
+
+
 LANGUAGE = os.environ.get("WHISPER_LANGUAGE") or None  # e.g. "en"; None = auto-detect
 
 _model = None
