@@ -118,4 +118,6 @@ def make_store(default_root: Path):
     url, key = os.environ.get("SUPABASE_URL"), os.environ.get("SUPABASE_SECRET_KEY")
     if url and key:
         return SupabaseStore(url, key)
-    return FileStore(Path(os.environ.get("TRAVIA_DATA_DIR", default_root)))
+    # On Vercel only /tmp is writable; without Supabase, sessions there are temporary.
+    fallback = Path("/tmp/travia-sessions") if os.environ.get("VERCEL") else default_root
+    return FileStore(Path(os.environ.get("TRAVIA_DATA_DIR", fallback)))
