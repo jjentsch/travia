@@ -1,0 +1,5 @@
+# Local install: adds the web server and on-machine Whisper transcription.
+-r requirements.txt
+uvicorn[standard]>=0.30
+faster-whisper>=1.1
+pytest>=8

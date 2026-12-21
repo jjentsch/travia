@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Travia</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%2714%27 fill=%27%23c9a45c%27/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">Travia</a>
+    <span id="mode-badge" class="badge" hidden></span>
+  </header>
+
+  <!-- 1. Home -->
+  <section id="view-home" class="view">
+    <div class="hero-copy">
+      <p class="eyebrow">Your private travel atelier</p>
+      <h1>Tell me about the trip<br>you keep daydreaming about.</h1>
+      <p class="lede">Talk it through out loud, as loosely as you like. I'll listen, ask a few questions, then present some journeys for you.</p>
+      <button id="btn-start" class="btn gold big">Begin the conversation</button>
+    </div>
+    <div id="recent" class="recent" hidden>
+      <h3>Pick up where you left off</h3>
+      <ul id="recent-list"></ul>
+    </div>
+  </section>
+
+  <!-- 2. Brainstorm / answers -->
+  <section id="view-listen" class="view" hidden>
+    <p class="eyebrow" id="listen-eyebrow">Brainstorm</p>
+    <h2 id="listen-title">I'm listening.</h2>
+    <p class="lede" id="listen-hint">Where, when, who, what you love, what you don't. Half-formed ideas are perfect.</p>
+    <div class="mic-row">
+      <button id="btn-mic" class="mic" aria-pressed="false" aria-label="Start recording">
+        <span class="mic-dot"></span>
+      </button>
+      <span id="mic-status" class="muted">Tap to start talking</span>
+    </div>
+    <ol id="live-transcript" class="transcript" aria-live="polite"></ol>
+    <form id="type-form" class="type-form">
+      <textarea id="type-input" rows="2" placeholder="Or type here, then press Add"></textarea>
+      <button class="btn ghost" type="submit">Add</button>
+    </form>
+    <div class="actions">
+      <button id="btn-done-talking" class="btn gold">I'm done for now</button>
+    </div>
+  </section>
+
+  <!-- 3. Brief + follow-up questions -->
+  <section id="view-brief" class="view" hidden>
+    <p class="eyebrow">What I heard</p>
+    <h2 id="brief-ack"></h2>
+    <div class="brief-grid">
+      <div class="card">
+        <h3>The brief</h3>
+        <p id="brief-summary"></p>
+        <div class="spec">
+          <span class="muted">How defined it is</span>
+          <ol id="spec-meter" class="spec-meter">
+            <li data-level="open">Open</li><li data-level="directional">Directional</li>
+            <li data-level="focused">Focused</li><li data-level="specific">Specific</li>
+          </ol>
+        </div>
+        <dl id="brief-facts" class="facts"></dl>
+      </div>
+      <div class="card">
+        <h3>A few questions</h3>
+        <ol id="questions" class="questions"></ol>
+        <div class="actions">
+          <button id="btn-answer" class="btn ghost">Answer out loud</button>
+          <button id="btn-show" class="btn gold">Show me some journeys</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Working -->
+  <section id="view-working" class="view center" hidden>
+    <div class="spinner" aria-hidden="true"></div>
+    <h2 id="working-title">Curating your journeys</h2>
+    <p class="muted" id="working-sub">This can take a minute.</p>
+  </section>
+
+  <!-- 4. Grand presentation -->
+  <section id="view-show" class="show" hidden>
+    <div id="slide" class="slide"></div>
+    <nav class="show-nav">
+      <button id="btn-prev" class="navbtn" aria-label="Previous">&larr;</button>
+      <span id="slide-count" class="muted"></span>
+      <button id="btn-next" class="navbtn" aria-label="Next">&rarr;</button>
+    </nav>
+    <div class="caption-bar">
+      <span id="show-mic" class="live-dot" title="Listening"></span>
+      <span id="caption" class="caption">Listening for your reactions…</span>
+      <button id="btn-voice" class="chip" aria-pressed="true">Voice on</button>
+      <button id="btn-exit" class="chip">Exit</button>
+    </div>
+  </section>
+
+  <!-- 5. Plan -->
+  <section id="view-plan" class="view" hidden>
+    <p class="eyebrow">Your journey</p>
+    <h2 id="plan-title">How much detail would you like?</h2>
+    <div class="levels" id="levels">
+      <button class="level" data-level="necessities"><strong>Just the necessities</strong><span>Flights, a hotel per stop, getting between them, what to book.</span></button>
+      <button class="level" data-level="directional"><strong>Directional</strong><span>Adds hotel options, a theme for each day and places to eat.</span></button>
+      <button class="level" data-level="detailed"><strong>Detailed</strong><span>Morning, afternoon and evening for every day, with named restaurants.</span></button>
+    </div>
+    <article id="plan-out" class="plan"></article>
+  </section>
+
+  <dialog id="code-dialog">
+    <form id="code-form" method="dialog">
+      <h3>Access code</h3>
+      <p class="muted">This Travia is private. Enter the access code to continue.</p>
+      <input id="code-input" type="password" autocomplete="current-password" required>
+      <div class="actions"><button class="btn gold">Continue</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="error-dialog">
+    <p id="error-text"></p>
+    <form method="dialog"><button class="btn gold">OK</button></form>
+  </dialog>
+
+  <script src="/static/vendor/leaflet/leaflet.js"></script>
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

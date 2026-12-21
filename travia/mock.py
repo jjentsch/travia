@@ -1,0 +1,188 @@
+"""Canned responses for TRAVIA_MOCK_LLM=1, so the UI can be built and tested
+without an API key. The logic is deliberately simple; it only has to exercise
+every screen and both branches of the loop."""
+
+from __future__ import annotations
+
+import re
+
+from .models import (
+    BriefUpdate,
+    DayPlan,
+    DiningPick,
+    FeedbackResult,
+    FlightLeg,
+    FollowUpQuestion,
+    Hotel,
+    Round,
+    Stay,
+    Stop,
+    Transfer,
+    TripBrief,
+    TripPlan,
+    Variation,
+    VariationReaction,
+    VariationSet,
+)
+
+CATALOG = [
+    ("amalfi", "Lemon Groves and Cliffside Light", "Italy's most cinematic coastline, at a slow pace", "Mediterranean, coastal towns",
+     [("Positano", "Italy", 40.6281, 14.4850, "Positano"), ("Ravello", "Italy", 40.6492, 14.6118, "Ravello")]),
+    ("maldives", "A Villa Over Turquoise Water", "Barefoot luxury on a private atoll", "Indian Ocean, total seclusion",
+     [("Baa Atoll", "Maldives", 5.2000, 73.0000, "Baa Atoll")]),
+    ("tulum", "Cenotes, Ruins and White Sand", "Jungle meets beach on the Riviera Maya", "Caribbean, culture and beach",
+     [("Tulum", "Mexico", 20.2114, -87.4654, "Tulum")]),
+    ("bali", "Temples, Rice Terraces and Surf", "Spirit and sea across two very different bases", "Southeast Asia, two bases",
+     [("Ubud", "Indonesia", -8.5069, 115.2625, "Ubud"), ("Uluwatu", "Indonesia", -8.8291, 115.0849, "Uluwatu Temple")]),
+    ("crete", "Myths, Gorges and Tavernas", "Greece's largest island, by road", "Mediterranean, road trip",
+     [("Chania", "Greece", 35.5138, 24.0180, "Chania"), ("Elounda", "Greece", 35.2611, 25.7214, "Elounda")]),
+    ("algarve", "Golden Cliffs of the Algarve", "Sea caves by day, fresh fish by night", "Atlantic Europe, easy and sunny",
+     [("Lagos", "Portugal", 37.1028, -8.6730, "Lagos, Portugal")]),
+]
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"[a-z]+", text.lower()))
+
+
+def _specificity(words: set[str]) -> str:
+    signals = sum(
+        bool(words & group)
+        for group in (
+            {"june", "july", "august", "spring", "summer", "winter", "march", "april", "may", "december"},
+            {"week", "weeks", "days", "nights"},
+            {"budget", "spend", "luxury", "cheap"},
+            {"italy", "greece", "mexico", "portugal", "maldives", "bali", "europe", "caribbean", "asia"},
+        )
+    )
+    return ["open", "directional", "focused", "specific", "specific"][signals]
+
+
+def analyze(transcript: str) -> BriefUpdate:
+    words = _words(transcript)
+    spec = _specificity(words)
+    questions = [
+        FollowUpQuestion(question="When are you hoping to travel, and for how long?", why="Season decides which coasts are at their best", topic="timing"),
+        FollowUpQuestion(question="Who's coming along with you?", why="Changes the hotels and the pace", topic="travelers"),
+        FollowUpQuestion(question="Is this a splurge, or comfortable but sensible?", why="Sets the hotel tier", topic="budget"),
+    ]
+    return BriefUpdate(
+        brief=TripBrief(
+            summary="A warm-weather escape centred on the beach. " + (transcript[:140] + "..." if transcript else ""),
+            specificity=spec,  # type: ignore[arg-type]
+            destinations_mentioned=[c[0].title() for c in CATALOG if c[0] in words],
+            timing=None, duration=None, travelers=None, budget=None, pace=None, lodging_style=None,
+            interests=[w for w in ("food", "beach", "culture", "hiking", "wine", "diving") if w in words] or ["beach"],
+            must_haves=["sunshine"], avoid=[], liked_so_far=[], rejected_so_far=[],
+        ),
+        follow_up_questions=questions,
+        agent_acknowledgement="Sun, sea and somewhere that feels like a real escape. Lovely. Let me ask you a few things before I show you what I have in mind.",
+    )
+
+
+def _variation(entry, nights: int | None) -> Variation:
+    vid, title, tagline, differs, stops = entry
+    return Variation(
+        id=vid, title=title, tagline=tagline, differs_by=differs,
+        stops=[Stop(name=n, country=c, latitude=la, longitude=lo, nights=nights, wikipedia_title=w) for n, c, la, lo, w in stops],
+        why_it_fits="You asked for sun and water first and foremost; this delivers both without compromise.",
+        highlights=["Private boat day along the coast", "Long lunch with your feet almost in the sea", "A sunset you will talk about for years"],
+        best_season="May to September", budget_per_person="CAD 5,000-8,000 excl. flights",
+        travel_effort="One connection, then a short transfer", mood_words=["golden", "unhurried", "salt-air"],
+        narration=(
+            f"Picture this. {tagline}. You arrive in {stops[0][0]} as the light turns gold, and from that moment the days "
+            "arrange themselves around the water. Mornings are slow, lunches are long, and evenings end somewhere with a view "
+            "you will want to remember. It is the kind of trip that resets you. Tell me, does this one speak to you?"
+        ),
+    )
+
+
+def variations(brief: TripBrief, round_number: int) -> VariationSet:
+    rejected = " ".join(brief.rejected_so_far).lower()
+    liked = " ".join(brief.liked_so_far).lower()
+    pool = [c for c in CATALOG if c[0] not in rejected]
+    if liked:
+        pool.sort(key=lambda c: (c[0] not in liked, "mediterranean" not in c[3].lower() if "mediterranean" in liked else 0))
+    count = {"open": 4, "directional": 4, "focused": 3, "specific": 2}[brief.specificity]
+    chosen = pool[:count]
+    return VariationSet(
+        round_intro=(
+            "Thank you for sharing all of that. I have put together a few journeys for you, each one a different answer to "
+            "what you described. Sit back, and tell me how each one makes you feel as we go."
+            if round_number == 1 else
+            "I listened closely to what you loved last time. These options lean into exactly that."
+        ),
+        variations=[_variation(c, 4 if brief.duration else None) for c in chosen],
+        closing_prompt="So, which of these stayed with you? We can refine further, or start planning the one you loved.",
+    )
+
+
+def feedback(brief: TripBrief, rnd: Round, reactions: str) -> FeedbackResult:
+    words = _words(reactions)
+    out: list[VariationReaction] = []
+    liked, rejected = list(brief.liked_so_far), list(brief.rejected_so_far)
+    for line in reactions.splitlines():
+        m = re.search(r"while viewing ([a-z0-9-]+)\] (.*)", line)
+        if not m:
+            continue
+        vid, said = m.group(1), m.group(2).lower()
+        if any(w in said for w in ("love", "amazing", "yes", "perfect")):
+            out.append(VariationReaction(variation_id=vid, sentiment="love", notes=said[:80]))
+            liked.append(vid)
+        elif any(w in said for w in ("no", "not", "too", "hate")):
+            out.append(VariationReaction(variation_id=vid, sentiment="dislike", notes=said[:80]))
+            rejected.append(vid)
+    loved = [r.variation_id for r in out if r.sentiment == "love"]
+    wants_plan = bool(words & {"plan", "book", "go"}) and loved
+    level = "detailed" if "detailed" in words else "necessities" if "necessities" in words else "directional" if "directional" in words else None
+    new_brief = brief.model_copy(update={
+        "liked_so_far": liked, "rejected_so_far": rejected,
+        "specificity": {"open": "directional", "directional": "focused", "focused": "specific", "specific": "specific"}[brief.specificity],
+    })
+    return FeedbackResult(
+        brief=new_brief, reactions=out,
+        decision="plan" if wants_plan else ("widen" if "different" in words else "refine"),
+        chosen_variation_id=loved[0] if wants_plan else None,
+        plan_level=level,  # type: ignore[arg-type]
+        agent_reply="Wonderful, let's make it real." if wants_plan else "I hear you. Let me refine these around what you loved.",
+        follow_up_questions=[],
+    )
+
+
+def plan(variation: Variation, level: str) -> TripPlan:
+    stops = variation.stops
+    nights = [s.nights or 4 for s in stops]
+    detailed, necess = level == "detailed", level == "necessities"
+    days: list[DayPlan] = []
+    if not necess:
+        d = 1
+        for s, n in zip(stops, nights):
+            for i in range(n):
+                days.append(DayPlan(
+                    day=d, location=s.name, theme="Arrival and first light" if i == 0 else "Slow coastal day",
+                    morning="Breakfast on the terrace" if detailed else None,
+                    afternoon="Boat out to a quiet cove" if detailed else None,
+                    evening="Dinner with a view" if detailed else None,
+                    anchor_activity="Private boat day" if i == 1 else "Wander the old town",
+                ))
+                d += 1
+    return TripPlan(
+        title=variation.title, level=level,  # type: ignore[arg-type]
+        summary=f"{sum(nights)} nights across {', '.join(s.name for s in stops)}. Mock plan for UI testing.",
+        total_nights=sum(nights),
+        flights=[FlightLeg(origin="Toronto (YYZ)", destination=stops[0].name, suggested_carriers=["Air Canada", "ITA Airways"],
+                           typical_duration="11h with one connection", notes="Mock data",
+                           departure_window="Evening departure, arrive mid-morning" if detailed else None, search_url=None)],
+        stays=[Stay(stop=s.name, nights=n, hotels=[Hotel(name=f"Example Hotel {s.name}", area="Centre", price_band="$$$ (estimate)",
+                                                    why="Mock data", room_suggestion="Sea-view suite" if detailed else None, url=None)]
+                   * (1 if necess else 2)) for s, n in zip(stops, nights)],
+        transfers=[Transfer(origin=a.name, destination=b.name, primary_mode="Private car", alternative_mode=None if necess else "Ferry",
+                            duration="1h 30m", notes="Mock data") for a, b in zip(stops, stops[1:])],
+        days=days,
+        dining=[] if necess else [DiningPick(stop=s.name, name=f"Example Trattoria {s.name}", kind="Seafood", meal="dinner",
+                                             why="Mock data", reservation_needed=True, url=None) for s in stops],
+        practical=["Passport valid 6 months beyond return", "Travel insurance"],
+        budget_estimate=variation.budget_per_person,
+        booking_checklist=["Flights", "Hotels", "Transfers"] + ([] if necess else ["Dinner reservations"]),
+        caveats=["This is mock data for testing the interface."],
+    )
