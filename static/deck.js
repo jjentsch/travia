@@ -12,7 +12,7 @@ const KIND_ICON = {
   beach: "palmtree", water: "waves", boat: "sailboat", hike: "mountain", culture: "landmark", food: "utensils",
   wine: "wine", spa: "flower-2", nightlife: "martini", shopping: "shopping-bag", nature: "trees", adventure: "compass", other: "star",
 };
-const SECTION_ICON = {
+export const SECTION_ICON = {
   overview: "sparkles", journey: "plane", stay: "bed-double", rooms: "door-open", tastes: "chef-hat",
   eat: "utensils", do: "compass", days: "calendar",
 };

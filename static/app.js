@@ -2,7 +2,7 @@
 // Plain ES modules, no build step.
 
 import { ICONS } from "./icons.js";
-import { createDeck } from "./deck.js";
+import { createDeck, SECTION_ICON } from "./deck.js";
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -142,6 +142,7 @@ function show(name) {
 }
 function working(title) {
   $("#working-title").textContent = title;
+  $("#puzzle-slot").replaceChildren();
   show("working");
 }
 
@@ -507,24 +508,72 @@ const deck = createDeck({
   onDone: (reply, actions) => submitFeedback(reply, actions),
 });
 
+// ------------------------------------------------------------------ curating puzzle
+// A puzzle that assembles while journeys are curated. Real milestones drive it:
+// the brief row completes when the options arrive, and an option's row completes
+// when its showcase arrives. Between milestones pieces trickle in at a steady
+// pace, but never past the last piece, so the puzzle only finishes when the work does.
+
+const PUZZLE_SECTIONS = ["journey", "stay", "rooms", "tastes", "eat", "do", "days"];
+const BRIEF_PIECES = ["sun", "map", "wallet", "calendar", "sparkles"];
+
+function puzzleRow(label, icons) {
+  const pieces = icons.map((name, i) => h("span", { class: "piece", style: `--i:${i}` }, icon(name)));
+  const row = h("li", { class: "prow" }, h("span", { class: "plabel" }, label), h("span", { class: "pieces" }, ...pieces));
+  let filled = 0, timer = null;
+  const fill = (n) => {
+    for (; filled < Math.min(n, pieces.length); filled++) pieces[filled].classList.add("in");
+  };
+  return {
+    row,
+    /** Trickle pieces in every `ms` (jittered), stopping one short of done. */
+    trickle(ms) {
+      const step = () => {
+        if (filled < pieces.length - 1) fill(filled + 1);
+        if (filled < pieces.length - 1) timer = setTimeout(step, ms * (0.6 + Math.random() * 0.8));
+      };
+      timer = setTimeout(step, ms * 0.4);
+    },
+    complete() { clearTimeout(timer); fill(pieces.length); row.classList.add("done"); },
+    stop() { clearTimeout(timer); },
+  };
+}
+
+function curatingPuzzle() {
+  const list = h("ol", { class: "puzzle", "aria-hidden": "true" });
+  $("#puzzle-slot").replaceChildren(list);
+  const rows = [];
+  const add = (label, icons) => { const r = puzzleRow(label, icons); rows.push(r); list.append(r.row); return r; };
+  return { add, stop: () => rows.forEach((r) => r.stop()) };
+}
+
 async function nextRound() {
   working("Curating journeys");
+  const puzzle = curatingPuzzle();
+  const brief = puzzle.add("", BRIEF_PIECES);
+  brief.trickle(4000);
   try {
     const round = await api(`/api/sessions/${state.session.id}/variations`, { method: "POST" });
+    brief.complete();
     // Rich content for every option, in parallel. An option that fails still shows its overview.
     const opts = round.variations.variations;
     let done = 0;
     const progress = () => { $("#working-title").textContent = `Curating journeys ${done}/${opts.length}`; };
     progress();
     round.showcases = round.showcases || {};
-    await Promise.allSettled(opts.map(async (v) => {
+    await Promise.allSettled(opts.map(async (v, i) => {
+      const row = puzzle.add(v.title, PUZZLE_SECTIONS.map((s) => SECTION_ICON[s]));
+      row.trickle(5500 + i * 700);
       try {
         round.showcases[v.id] = await api(`/api/sessions/${state.session.id}/showcase/${encodeURIComponent(v.id)}`, { method: "POST" });
       } catch (e) { console.warn("showcase failed", v.id, e); }
+      row.complete();
       done++; progress();
     }));
     state.round = round;
-  } catch (e) { show("brief"); throw e; }
+    await new Promise((r) => setTimeout(r, 700)); // let the last piece land
+  } catch (e) { puzzle.stop(); show("brief"); throw e; }
+  puzzle.stop();
   startShow();
 }
 
