@@ -7,6 +7,7 @@ Vercel:  app.py at the repo root imports `app` from here.
 from __future__ import annotations
 
 import hmac
+import json
 import logging
 import os
 import time
@@ -15,7 +16,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -364,11 +365,33 @@ def make_plan(sid: str, body: PlanIn):
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
+def _asset_version() -> str:
+    """Changes with every deploy (the Git commit on Vercel), so browsers never run yesterday's JS or CSS."""
+    sha = os.environ.get("VERCEL_GIT_COMMIT_SHA", "")[:10]
+    if sha:
+        return sha
+    newest = max(f.stat().st_mtime for f in STATIC.glob("*.*"))
+    return str(int(newest))
+
+
+def _page(name: str) -> HTMLResponse:
+    """Serve a page with versioned asset URLs. An import map versions the modules app.js imports, too."""
+    v = _asset_version()
+    html = (STATIC / name).read_text(encoding="utf-8")
+    imports = {f"/static/{f.name}": f"/static/{f.name}?v={v}" for f in sorted(STATIC.glob("*.js"))}
+    importmap = '<script type="importmap">' + json.dumps({"imports": imports}) + "</script>"
+    html = html.replace('href="/static/styles.css"', f'href="/static/styles.css?v={v}"')
+    for f in ("app.js", "share.js"):  # import maps don't apply to <script src>, so version the entry point directly
+        html = html.replace(f'src="/static/{f}"', f'src="/static/{f}?v={v}"')
+    html = html.replace('<script type="module"', importmap + '\n  <script type="module"', 1)
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/")
 def index():
-    return FileResponse(STATIC / "index.html")
+    return _page("index.html")
 
 
 @app.get("/s/{token}")
 def shared_page(token: str):
-    return FileResponse(STATIC / "share.html")
+    return _page("share.html")
