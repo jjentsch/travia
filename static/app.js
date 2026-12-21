@@ -376,10 +376,24 @@ function cancelCountdown() {
   compareUi?.actions.querySelector(".countdown")?.remove();
 }
 
+let pendingNext = false, feedbackBusy = false, pendingGo = null;
 function compareReady(reply, actions, round) {
   compareUi = { reply, actions, round };
-  // Nothing is required here: talk, type or tap, and Claude moves on. This is just a shortcut.
-  actions.replaceChildren(h("button", { class: "btn", onclick: () => submitFeedback(reply, actions) }, icon("sparkles"), "Next round"));
+  if (state.viewingRound) { actions.replaceChildren(); return; }
+  // Claude also moves on by itself once you've reacted here; this makes the next step obvious.
+  actions.replaceChildren(
+    h("button", { class: "btn gold next-round", onclick: () => submitFeedback(reply, actions) }, icon("refresh-cw"), `Start round ${round.number + 1}`),
+    h("span", { class: "next-hint" }, "Built from what you said and tapped. Or pick one and tap Plan this."));
+  if (pendingNext) { pendingNext = false; submitFeedback(reply, actions); }
+}
+
+/** The Next round button in the controls: go to the compare and start the next round from there. */
+function startNextRound() {
+  if (state.viewingRound) return;
+  deck.pause();
+  if (pendingGo) { const go = pendingGo; cancelCountdown(); go(); return; } // Claude already answered: go now
+  if (compareUi && compareUi.round === state.round) { deck.toCompare(); submitFeedback(compareUi.reply, compareUi.actions); }
+  else { pendingNext = true; deck.toCompare(); }
 }
 $("#show-input").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#show-type").requestSubmit(); }
@@ -511,6 +525,7 @@ const deck = createStory({
   onCompare: compareReady,
   onDismiss: (label) => dismissHeard(label),
   onRound: (r) => viewRound(r),
+  onNextRound: () => startNextRound(),
 });
 
 /** Look back at an earlier round (or return to the latest). Listening pauses while looking back. */
@@ -615,6 +630,7 @@ async function startShow() {
   show("show");
   setShowMic(recorder.running);
   compareUi = null;
+  pendingGo = null;
   await deck.show(state.round, { rounds: state.session.rounds || [state.round], hearing: state.round.board || [] });
 }
 
@@ -630,7 +646,8 @@ $("#show-mic").addEventListener("click", async () => {
 async function submitFeedback(replyEl, actionsEl) {
   clearTimeout(feedbackTimer);
   cancelCountdown();
-  if (state.viewingRound) return;
+  if (state.viewingRound || feedbackBusy) return;
+  feedbackBusy = true;
   actionsEl.replaceChildren(h("div", { class: "spinner", "aria-label": "Thinking" }));
   try {
     await waitForUploads();
@@ -640,13 +657,14 @@ async function submitFeedback(replyEl, actionsEl) {
     deck.setHearing(fb.board);
     const chosen = state.round.variations.variations.find((v) => v.id === fb.chosen_variation_id);
     const plan = fb.decision === "plan" && chosen;
-    const go = plan ? () => openPlan(chosen, fb.plan_level) : () => nextRound().catch(showError);
-    const label = plan ? "Planning" : fb.decision === "widen" ? "Something different" : "Next round";
+    const go = plan ? () => { pendingGo = null; openPlan(chosen, fb.plan_level); } : () => { pendingGo = null; nextRound().catch(showError); };
+    const label = plan ? "Planning" : fb.decision === "widen" ? "Something different" : `Round ${state.round.number + 1}`;
+    pendingGo = go;
     // Claude moves on by itself after a short pause; talking or tapping Wait holds it.
     let left = 8;
     const count = h("span", { class: "countdown" }, `${label} in ${left}s`);
     const wait = h("button", { class: "btn", onclick: () => { cancelCountdown(); actionsEl.replaceChildren(nowBtn); } }, icon("pause"), "Wait");
-    const nowBtn = h("button", { class: "btn gold", onclick: () => { cancelCountdown(); go(); } }, icon(plan ? "route" : "sparkles"), plan ? "Plan it" : label);
+    const nowBtn = h("button", { class: "btn gold", onclick: () => { cancelCountdown(); go(); } }, icon(plan ? "route" : "refresh-cw"), plan ? "Plan it" : fb.decision === "widen" ? label : `Start round ${state.round.number + 1}`);
     actionsEl.replaceChildren(nowBtn, wait, count);
     countdown = setInterval(() => {
       left -= 1;
@@ -656,6 +674,8 @@ async function submitFeedback(replyEl, actionsEl) {
   } catch (e) {
     actionsEl.replaceChildren(h("button", { class: "btn gold", onclick: () => submitFeedback(replyEl, actionsEl) }, "Try again"));
     showError(e);
+  } finally {
+    feedbackBusy = false;
   }
 }
 

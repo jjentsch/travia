@@ -267,9 +267,12 @@ def shared_photos(token: str, q: str, n: int = 1, w: int = 1200):
     for sc in rnd.showcases.values():
         allowed.update(x.place_query for x in [*sc.tastes, *sc.eat_nearby, *sc.do_nearby])
         allowed.update(st.hotel.place_query for st in sc.stays)
+        allowed.update(d.where for d in sc.days if d.where)
+    for v in rnd.variations.variations:
+        allowed.update(st.name for st in v.stops)
     if q not in allowed:
         raise HTTPException(403, "Not part of this trip")
-    return place_photos(q, min(n, 4), min(w, 1600))
+    return place_photos(q, min(n, 8), min(w, 1600))
 
 
 @app.post("/api/sessions/{sid}/feedback")

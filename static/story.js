@@ -1,9 +1,10 @@
 // The presentation as a story map that plays on its own.
 //
-// A map (MapLibre GL JS, BSD-3, vendored; OpenFreeMap tiles, no key) sits beside
-// a detail card. A timeline along the bottom shows the whole trip for the option
-// on screen: getting there, the stay, rooms, tastes, where to eat, what to do,
-// and each day. It plays like a video: the camera flies between stops and the
+// It follows the trip stop by stop. Travel scenes are map-first (MapLibre GL JS,
+// BSD-3, vendored; OpenFreeMap tiles, no key) with a small card. When we arrive
+// somewhere, photos take over (the hotel, its rooms, food, things to do) and the
+// map shrinks to a corner, then grows again for the next leg. A timeline along
+// the bottom shows the whole trip for the option on screen, then each day. It plays like a video: the camera flies between stops and the
 // card changes with it. Pause, scrub, or tap any part of the timeline to jump.
 // Our own small timeline engine drives it (requestAnimationFrame), so there is
 // no extra animation dependency.
@@ -32,7 +33,7 @@ function sumDurations(list) {
   return hh ? `${hh}h${mm ? ` ${mm}m` : ""}` : `${mm}m`;
 }
 
-export function createStory({ h, icon, chip, tip, photos, config, onSlide = () => {}, onPlan, onCompare, onShare, onDismiss, onRound, shared = false }) {
+export function createStory({ h, icon, chip, tip, photos, config, onSlide = () => {}, onPlan, onCompare, onShare, onDismiss, onRound, onNextRound, shared = false }) {
   const root = document.querySelector("#story");
   const mapEl = root.querySelector(".story-map");
   const cardEl = root.querySelector(".story-card");
@@ -69,13 +70,14 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
     }
     return photoCache.get(k);
   }
-  function photo({ q, idx = 0, n = 1, wiki, cls = "", fallbackIcon = "image" }) {
+  /** One photo. `optional` photos disappear when there is nothing to show (used for the extra gallery shots). */
+  function photo({ q, idx = 0, n = 1, wiki, cls = "", fallbackIcon = "image", optional = false }) {
     const fig = h("figure", { class: `ph ${cls}` }, h("span", { class: "ph-icon", "aria-hidden": "true" }, icon(fallbackIcon)));
     (async () => {
       let p = null;
-      if (q && config().place_photos) { const r = await placePhotos(q, n); p = r?.photos?.[idx] || r?.photos?.[0]; }
-      if (!p && wiki) p = await wikiPhoto(wiki);
-      if (!p?.url) return;
+      if (q && config().place_photos) { const r = await placePhotos(q, n); p = r?.photos?.[idx] || (optional ? null : r?.photos?.[0]); }
+      if (!p && wiki && !optional) p = await wikiPhoto(wiki);
+      if (!p?.url) { if (optional) fig.remove(); return; }
       const img = h("img", { src: p.url, alt: "", decoding: "async" });
       img.addEventListener("load", () => fig.classList.add("loaded"));
       fig.prepend(img);
@@ -85,8 +87,26 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
     return fig;
   }
 
+  // Always ask for the same number of photos per kind of place, so each place is fetched once.
+  const HOTEL_N = 8, SPOT_N = 3;
+  /** A photo collage: the first shot is the hero, the rest fill in around it. */
+  function gallery(q, from, count, { wiki, fallbackIcon = "image", n = HOTEL_N } = {}) {
+    return h("div", { class: "gallery" }, Array.from({ length: count }, (_, k) =>
+      photo({ q, n, idx: from + k, wiki: k ? null : wiki, fallbackIcon, optional: k > 0 })));
+  }
+
   // ---------------------------------------------------------------- scenes
 
+  const d2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2;
+  const nearest = (pt, list, at) => {
+    let best = -1, bd = Infinity;
+    list.forEach((x, i) => { const d = d2(pt, at(x)); if (Number.isFinite(d) && d < bd) { bd = d; best = i; } });
+    return best;
+  };
+
+  /** Scenes follow the trip: travel to a stop (map), then that stop's hotel, rooms, food and things to do (photos),
+   *  then the next leg, and so on. Each stay goes after the leg that lands nearest to it; each restaurant and
+   *  activity goes with the nearest hotel. */
   function buildScenes() {
     scenes = []; optionStart = [];
     const opts = round.variations.variations;
@@ -94,24 +114,50 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
       const sc = round.showcases?.[v.id];
       optionStart.push(scenes.length);
       const add = (s) => scenes.push({ vid: v.id, v, sc, oi, ...s });
-      add({ kind: "overview", dur: 7, label: v.title });
-      if (sc) {
-        (sc.getting_there || []).forEach((g, i) => add({ kind: "journey", leg: i, dur: 4, label: `${g.origin} to ${g.destination}`, icon: MODE_ICON[g.mode] || "route" }));
-        (sc.stays || []).forEach((st, si) => {
-          add({ kind: "stay", stay: si, dur: 6.5, label: st.hotel.name });
-          if (st.rooms?.length) add({ kind: "rooms", stay: si, dur: 5.5, label: "Rooms" });
+      add({ kind: "overview", dur: 6, label: v.title });
+      if (!sc) return;
+      const legs = sc.getting_there || [], stays = sc.stays || [];
+      const hotelAt = (st) => [st.hotel.longitude, st.hotel.latitude];
+      // Which leg lands at each stay (kept in travel order).
+      let floor = -1;
+      const stayLeg = stays.map((st) => {
+        const i = nearest(hotelAt(st), legs, (g) => [g.dest_lon, g.dest_lat]);
+        floor = Math.max(floor, i);
+        return floor;
+      });
+      const byStay = (items) => {
+        const out = stays.map(() => []);
+        (items || []).forEach((x, k) => {
+          const j = stays.length ? Math.max(0, nearest([x.longitude, x.latitude], stays, hotelAt)) : -1;
+          if (j >= 0) out[j].push({ x, k });
         });
-        if (sc.tastes?.length) add({ kind: "tastes", dur: 5.5, label: "Tastes" });
-        if (sc.eat_nearby?.length) add({ kind: "eat", dur: 2 + 1.6 * sc.eat_nearby.length, label: "Where to eat" });
-        if (sc.do_nearby?.length) add({ kind: "do", dur: 2 + 1.6 * sc.do_nearby.length, label: "Things to do" });
-        (sc.days || []).forEach((d, i) => add({ kind: "days", day: i, dur: 4, label: `Day ${d.day}: ${d.title}`, short: String(d.day) }));
-      }
+        return out;
+      };
+      const tastes = byStay(sc.tastes), eat = byStay(sc.eat_nearby), dos = byStay(sc.do_nearby);
+      const stop = (j) => {
+        const st = stays[j];
+        add({ kind: "stay", stay: j, dur: 6.5, label: st.hotel.name });
+        if (st.rooms?.length) add({ kind: "rooms", stay: j, dur: 5.5, label: `Rooms at ${st.hotel.name}` });
+        if (tastes[j].length) add({ kind: "tastes", stay: j, items: tastes[j], dur: 2 + 1.5 * tastes[j].length, label: "Tastes" });
+        if (eat[j].length) add({ kind: "eat", stay: j, items: eat[j], dur: 2 + 1.8 * eat[j].length, label: "Where to eat" });
+        if (dos[j].length) add({ kind: "do", stay: j, items: dos[j], dur: 2 + 1.8 * dos[j].length, label: "Things to do" });
+      };
+      stays.forEach((_, j) => { if (stayLeg[j] < 0) stop(j); });
+      legs.forEach((g, i) => {
+        add({ kind: "journey", leg: i, dur: 4.5, label: `${g.origin} to ${g.destination}`, icon: MODE_ICON[g.mode] || "route" });
+        stays.forEach((_, j) => { if (stayLeg[j] === i) stop(j); });
+      });
+      (sc.days || []).forEach((d, i) => add({ kind: "days", day: i, dur: 4.5, label: `Day ${d.day}: ${d.title}`, short: String(d.day) }));
     });
     scenes.push({ kind: "close", dur: 0, label: "Which one?" });
     let acc = 0;
     for (const s of scenes) { s.start = acc; acc += s.dur; }
     total = acc;
   }
+
+  /** Travel scenes put the map first; place scenes put the photos first and shrink the map to a corner. */
+  const TRAVEL = new Set(["overview", "journey", "close"]);
+  const modeOf = (s) => (TRAVEL.has(s.kind) ? "travel" : "place");
 
   const sectionOf = (s) => (s.kind === "days" ? `day ${s.sc.days[s.day].day}` : s.kind);
   const sceneAt = (time) => {
@@ -128,7 +174,7 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
     if (cards.has(i)) return cards.get(i);
     const s = scenes[i];
     const el = buildCard(s);
-    if (s.kind !== "close") el.classList.add("scard");
+    if (s.kind !== "close") el.classList.add("scard", modeOf(s));
     cards.set(i, el);
     return el;
   }
@@ -139,7 +185,7 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
       case "overview": {
         const hotel = sc?.stays?.[0]?.hotel;
         return h("article", {},
-          photo({ q: hotel?.place_query, wiki: v.stops[0]?.wikipedia_title, cls: "wide", fallbackIcon: "palmtree" }),
+          photo({ q: hotel?.place_query, n: HOTEL_N, wiki: v.stops[0]?.wikipedia_title, cls: "wide", fallbackIcon: "palmtree" }),
           h("p", { class: "route" }, v.stops.map((st, i) => [i ? icon("arrow-right") : null, st.nights ? `${st.name} ${st.nights}n` : st.name]).flat()),
           h("h2", {}, v.title),
           h("p", { class: "tagline" }, v.tagline),
@@ -159,8 +205,7 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
       }
       case "stay": {
         const st = sc.stays[s.stay];
-        return h("article", {},
-          photo({ q: st.hotel.place_query, n: 4, idx: 0, cls: "wide", fallbackIcon: "bed-double" }),
+        return place(gallery(st.hotel.place_query, 0, 5, { fallbackIcon: "bed-double" }),
           label("stay", st.style),
           h("h2", {}, st.hotel.name),
           h("p", { class: "tagline" }, st.hotel.blurb),
@@ -169,26 +214,24 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
       }
       case "rooms": {
         const st = sc.stays[s.stay];
-        return h("article", {}, label("rooms", st.hotel.name),
-          h("div", { class: "rooms" }, st.rooms.map((r, i) => h("div", { class: "room" },
-            photo({ q: st.hotel.place_query, n: 4, idx: i + 1, fallbackIcon: "bed-double" }),
-            h("div", {}, h("strong", {}, r.name), h("ul", { class: "feat" }, r.features.map((f) => h("li", {}, icon("circle-check"), f))))))));
+        return place(gallery(st.hotel.place_query, 5, 3, { fallbackIcon: "door-open" }),
+          label("rooms", st.hotel.name),
+          h("div", { class: "rooms" }, st.rooms.map((r) => h("div", { class: "room" },
+            h("strong", {}, r.name), h("ul", { class: "feat" }, r.features.map((f) => h("li", {}, icon("circle-check"), f)))))));
       }
-      case "tastes":
-        return h("article", {}, label("tastes", "Tastes"),
-          h("div", { class: "tastes" }, sc.tastes.map((x) => h("div", { class: "taste" },
-            photo({ q: x.place_query, fallbackIcon: "chef-hat" }), h("strong", {}, x.name), h("span", { class: "muted" }, x.blurb)))));
-      case "eat":
-        return h("article", {}, label("eat", "Where to eat"),
-          list(sc.eat_nearby.map((x) => h("li", {}, photo({ q: x.place_query, fallbackIcon: "utensils", cls: "thumb" }),
-            h("div", {}, h("strong", {}, x.name), h("span", { class: "muted" }, x.blurb))))));
-      case "do":
-        return h("article", {}, label("do", "Things to do"),
-          list(sc.do_nearby.map((x, i) => h("li", {}, photo({ q: x.place_query, fallbackIcon: KIND_ICON[sc.activity_kinds?.[i]] || "star", cls: "thumb" }),
-            h("div", {}, h("strong", {}, x.name), h("span", { class: "muted" }, x.blurb))))));
+      case "tastes": case "eat": case "do": {
+        const title = { tastes: "Tastes", eat: "Where to eat", do: "Things to do" }[s.kind];
+        const ic = (k) => (s.kind === "do" ? KIND_ICON[sc.activity_kinds?.[k]] || "star" : s.kind === "eat" ? "utensils" : "chef-hat");
+        const tiles = h("div", { class: `gallery tiles n${Math.min(5, s.items.length)}` }, s.items.map(({ x, k }) => h("div", { class: "tile" },
+          photo({ q: x.place_query, n: SPOT_N, fallbackIcon: ic(k) }), h("span", { class: "tile-name" }, x.name))));
+        return place(tiles, label(s.kind, `${title} · ${sc.stays[s.stay]?.hotel.name || ""}`),
+          list(s.items.map(({ x, k }) => h("li", {}, h("span", { class: "spot-icon" }, icon(ic(k))),
+            h("div", {}, h("strong", {}, x.name), h("span", { class: "muted" }, [x.kind, x.blurb].filter(Boolean).join(" · ")))))));
+      }
       case "days": {
         const d = sc.days[s.day];
-        return h("article", { class: "day-card" },
+        const where = d.where || v.stops[0]?.name;
+        return place(gallery(where, 0, 3, { n: SPOT_N, wiki: where, fallbackIcon: "calendar" }),
           h("div", { class: "day-head" }, h("span", { class: "day-num" }, d.day), h("div", {}, h("h2", {}, d.title), d.where ? h("p", { class: "muted" }, icon("map-pin"), d.where) : null)),
           h("ol", { class: "tods" },
             h("li", {}, icon("sunrise"), d.morning), h("li", {}, icon("sun-medium"), d.afternoon), h("li", {}, icon("moon"), d.evening)));
@@ -196,6 +239,11 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
       case "close": return buildCompare();
     }
     return h("article", {});
+  }
+
+  /** A place card: photos as the hero, the words beside them, and room for the small map. */
+  function place(media, ...info) {
+    return h("article", {}, h("div", { class: "media" }, media), h("div", { class: "info" }, info));
   }
 
   /** Round 2 and later: what this option carried forward from what was heard, and what changed. */
@@ -215,7 +263,7 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
       const travel = sumDurations(legs.map((g) => g.duration));
       const nights = v.stops.reduce((a, st) => a + (st.nights || 0), 0);
       return h("article", { class: "cmp" },
-        photo({ q: sc?.stays?.[0]?.hotel?.place_query, wiki: v.stops[0]?.wikipedia_title, cls: "wide", fallbackIcon: "palmtree" }),
+        photo({ q: sc?.stays?.[0]?.hotel?.place_query, n: HOTEL_N, wiki: v.stops[0]?.wikipedia_title, cls: "wide", fallbackIcon: "palmtree" }),
         h("div", { class: "cmp-head" }, h("span", { class: "num" }, oi + 1), h("h3", {}, v.title)),
         h("p", { class: "tagline" }, v.tagline),
         h("ul", { class: "cmp-rows" },
@@ -416,6 +464,7 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
     });
     if (!legs.length) for (const st of v.stops || []) add(st.longitude, st.latitude, "mk-place", null, st.name);
     (sc?.stays || []).forEach((st) => add(st.hotel.longitude, st.hotel.latitude, "mk-hotel", "bed-double", st.hotel.name));
+    (sc?.tastes || []).forEach((x, i) => add(x.longitude, x.latitude, `mk-tastes mk-i${i}`, "chef-hat", x.name));
     (sc?.eat_nearby || []).forEach((x, i) => add(x.longitude, x.latitude, `mk-eat mk-i${i}`, "utensils", x.name));
     (sc?.do_nearby || []).forEach((x, i) => add(x.longitude, x.latitude, `mk-do mk-i${i}`, KIND_ICON[sc.activity_kinds?.[i]] || "star", x.name));
     map.getSource("route").setData(fc(legs.map((g) => line(arc(g)))));
@@ -461,16 +510,15 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
         return fit([[g.origin_lon, g.origin_lat], [g.dest_lon, g.dest_lat]], { maxZoom: 10, duration: 1800 });
       }
       case "stay": { const x = sc.stays[s.stay].hotel; return fly(x.longitude, x.latitude, 14.5, 50, -15); }
-      case "rooms": case "tastes": {
-        const x = sc.stays[s.kind === "rooms" ? s.stay : 0]?.hotel;
+      case "rooms": {
+        const x = sc.stays[s.stay]?.hotel;
         return x && fly(x.longitude, x.latitude, 15.2, 55, 20);
       }
-      case "eat": case "do": {
-        const spots = s.kind === "eat" ? sc.eat_nearby : sc.do_nearby;
-        const hotel = sc.stays?.[0]?.hotel;
-        const pts = spots.map((x) => [x.longitude, x.latitude]);
+      case "tastes": case "eat": case "do": {
+        const hotel = sc.stays?.[s.stay]?.hotel;
+        const pts = s.items.map(({ x }) => [x.longitude, x.latitude]);
         if (hotel) pts.push([hotel.longitude, hotel.latitude]);
-        return fit(pts, { maxZoom: 14, pitch: 30 });
+        return fit(pts, { maxZoom: 14, pitch: 20 });
       }
       case "days": { const d = sc.days[s.day]; return fly(d.longitude, d.latitude, 11.5, 35, 0); }
     }
@@ -478,25 +526,33 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
 
   // Highlight the place being talked about, in the card and on the map.
   function focusItem(s, p) {
-    if (s.kind !== "eat" && s.kind !== "do") return;
-    const n = (s.kind === "eat" ? s.sc.eat_nearby : s.sc.do_nearby).length;
+    if (!s.items) return;
+    const n = s.items.length;
     const k = Math.min(n - 1, Math.floor(p * n));
     const card = cards.get(cur);
     card?.querySelectorAll(".spots li").forEach((li, i) => li.classList.toggle("on", i === k));
-    mapEl.querySelectorAll(`.mk-${s.kind}`).forEach((m) => m.classList.toggle("on", m.classList.contains(`mk-i${k}`)));
+    card?.querySelectorAll(".tile").forEach((el, i) => el.classList.toggle("on", i === k));
+    const orig = s.items[k].k;
+    mapEl.querySelectorAll(`.mk-${s.kind}`).forEach((m) => m.classList.toggle("on", m.classList.contains(`mk-i${orig}`)));
     const li = card?.querySelectorAll(".spots li")[k];
     if (li && li.dataset.seen !== "1") { li.dataset.seen = "1"; li.scrollIntoView({ block: "nearest", behavior: reduceMotion ? "auto" : "smooth" }); }
   }
 
   // ---------------------------------------------------------------- engine
 
+  let cameraTimer = 0;
   function enter(i) {
     cur = i;
     const s = scenes[i];
     const oi = s.kind === "close" ? null : s.oi;
     if (trackFor !== oi || !trackEl.childElementCount) { renderTabs(oi); renderTrack(oi); }
+    const mode = modeOf(s), changed = root.dataset.mode !== mode;
+    root.dataset.mode = mode;
     showCard(i);
-    camera(s);
+    // When the map grows or shrinks, move the camera once it has its new size.
+    clearTimeout(cameraTimer);
+    if (changed && !reduceMotion && map) cameraTimer = setTimeout(() => cur === i && camera(s), 650);
+    else camera(s);
     root.querySelector(".story-now").textContent = s.label;
     const planBtn = root.querySelector(".story-plan");
     if (planBtn) planBtn.hidden = s.kind === "close";
@@ -535,6 +591,9 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
     const target = Math.max(0, Math.min(scenes.length - 1, (cur < 0 ? 0 : cur) + d));
     seek(scenes[target].start, playing);
   }
+
+  // Keep the map's canvas matching its box while it grows and shrinks.
+  new ResizeObserver(() => map?.resize()).observe(mapEl);
 
   playBtn.addEventListener("click", toggle);
   root.querySelector(".story-prev").addEventListener("click", () => step(-1));
@@ -580,6 +639,13 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
     buildScenes();
     const planBtn = root.querySelector(".story-plan");
     if (planBtn) planBtn.onclick = () => { const s = scenes[cur]; if (s?.v) { pause(); onPlan(s.v); } };
+    const nextBtn = root.querySelector(".story-next-round");
+    if (nextBtn) {
+      // Only on the latest round: looking back at an earlier one doesn't start a new one.
+      nextBtn.hidden = shared || !onNextRound || rounds.some((x) => x.number > r.number);
+      nextBtn.querySelector(".lbl").textContent = `Round ${r.number + 1}`;
+      nextBtn.onclick = () => { pause(); onNextRound?.(); };
+    }
     const shareBtn = root.querySelector(".story-share");
     if (shareBtn) shareBtn.onclick = () => onShare?.(shareBtn);
     // Don't hold the show for slow tiles; the camera catches up once the map loads.
@@ -591,5 +657,7 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
   }
 
   const current = () => scenes[cur] || null;
-  return { show, play, pause, setHearing, current };
+  /** Jump to the side-by-side compare (where the next round starts). */
+  const toCompare = () => seek(total, false);
+  return { show, play, pause, setHearing, current, toCompare };
 }

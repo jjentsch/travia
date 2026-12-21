@@ -61,7 +61,7 @@ def photos(query: str, count: int = 1, width: int = 1600, transport: httpx.BaseT
     api_key = key()
     if not api_key:
         raise NotConfigured("GOOGLE_MAPS_API_KEY is not set")
-    count = max(1, min(count, 6))
+    count = max(1, min(count, 8))
     width = max(200, min(width, 2400))
     ck = (query.strip().lower(), count, width)
     if (hit := _cached(ck)) is not None:

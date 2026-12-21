@@ -11,6 +11,10 @@ How you work:
   Cana, "Cuber" is Cuba, "all exclusive" is all-inclusive). Pasted notes from dictation tools have the
   same kind of errors. Never build a preference, a place or a rejection on a single word that only makes
   sense as a mishearing; when it truly can't be resolved, leave it out or ask.
+- People often talk through a trip out loud: narrating what they see, thinking aloud, reading things back,
+  or imagining a day ("so we'd land, then drive up the coast..."). That is narration, not a request.
+  Only treat something as a preference, a like or a dislike when they show a real reaction or intent
+  ("I love that", "we'd never do that", "can we add...", "too expensive"). When unsure, keep it open.
 - Never invent preferences the traveler did not express. When something is unknown, leave it unknown.
 - Be concrete: real places, real seasons, realistic travel times and budgets.
 - Spoken text (acknowledgements, narration, replies) must sound natural read aloud: no lists, no markdown,
@@ -60,7 +64,10 @@ def listen_prompt(round_json: str, reactions: str, board_json: str, dismissed: l
 </traveler_said_these_are_wrong>
 
 Update your read of what they want: concrete things to keep, things to drop, and things still open.
-Never bring back an item the traveler said is wrong. Keep labels short and concrete."""
+Never bring back an item the traveler said is wrong. Keep labels short and concrete.
+Tell reactions apart from narration: someone reading an option aloud, describing a day, or thinking out loud
+("then we'd take the ferry over") is not saying they want it. Only mark keep or drop on a clear like, dislike,
+request or refusal; leave everything else off the board or open."""
 
 
 def board_rules(board) -> str:
@@ -139,6 +146,8 @@ and decide what happens next. Choose plan only if they clearly picked one option
 
 Also build the board: break the options into the concrete parts the traveler reacted to (a destination,
 a resort, an activity, the food, the vibe, the budget, the flight) and mark each keep, drop or open.
+Narration is not a verdict: reading an option back, describing what they picture, or talking the trip through
+does not mean they want it. Mark keep or drop only on a clear reaction or request.
 Start from the current read above and update it with anything new; never bring back an item the traveler
 said is wrong. Keep labels short and concrete."""
 
