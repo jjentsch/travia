@@ -152,7 +152,7 @@ def test_access_code(monkeypatch):
     assert client.post("/api/sessions").status_code == 401
     assert client.post("/api/sessions", headers={"X-Travia-Code": "wrong"}).status_code == 401
     assert client.post("/api/sessions", headers={"X-Travia-Code": "sunny-beach"}).status_code == 200
-    assert client.get("/").status_code == 200  # the page itself loads; it asks for the code
+    assert client.get("/app").status_code == 200  # the page itself loads; it asks for the code
 
 
 def test_supabase_store():
@@ -256,3 +256,21 @@ def test_listening_between_rounds():
     rnd2 = client.post(f"/api/sessions/{sid}/variations").json()["variations"]["variations"]
     assert all(drop not in [s["name"] for s in v["stops"]] for v in rnd2)
     assert any(keep in v["built_on"] for v in rnd2) and rnd2[0]["what_changed"]
+
+
+def test_landing_page_is_indexable(monkeypatch):
+    """The landing page is public and complete without scripts; the app and shared trips stay out of search."""
+    monkeypatch.setattr(server, "ACCESS_CODE", "sunny-beach")
+    monkeypatch.setenv("TRAVIA_SITE_URL", "https://example.com/")
+    page = client.get("/")
+    assert page.status_code == 200 and "{{" not in page.text and "noindex" not in page.text
+    assert '<link rel="canonical" href="https://example.com/">' in page.text
+    assert page.text.count("<h1") == 1
+    ld = page.text.split('<script type="application/ld+json">')[1].split("</script>")[0]
+    assert {x["@type"] for x in json.loads(ld)["@graph"]} == {"WebSite", "WebApplication"}
+    for path in ("/", "/robots.txt", "/sitemap.xml"):
+        assert client.head(path).status_code == 200  # link previews and some crawlers ask with HEAD
+    assert "Sitemap: https://example.com/sitemap.xml" in client.get("/robots.txt").text
+    assert "<loc>https://example.com/</loc>" in client.get("/sitemap.xml").text
+    assert "noindex" in client.get("/app").text
+    assert "noindex" in (server.STATIC / "share.html").read_text()
