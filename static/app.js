@@ -1,85 +1,10 @@
 // Travia front end: brainstorm -> brief -> presentation -> feedback -> plan.
 // Plain ES modules, no build step.
 
-import { ICONS } from "./icons.js";
+import { h, icon, hydrateIcons, tip, chip, iconButton, loadTooltipPolyfill } from "./ui.js";
 import { createStory, SECTION_ICON } from "./story.js";
 
 const $ = (sel) => document.querySelector(sel);
-
-/** Tiny DOM builder. Text is always set as text, never HTML. */
-function h(tag, attrs = {}, ...children) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs || {})) {
-    if (v == null || v === false) continue;
-    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
-    else if (k === "style") el.style.cssText = v;
-    else el.setAttribute(k, v === true ? "" : v);
-  }
-  for (const c of children.flat()) {
-    if (c == null || c === false) continue;
-    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
-  }
-  return el;
-}
-
-// ------------------------------------------------------------------ icons and tooltips
-
-/** A decorative Lucide icon. The control around it carries the accessible name. */
-function icon(name) {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "2");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  svg.setAttribute("class", "i");
-  svg.innerHTML = ICONS[name] || ICONS["circle-help"]; // static, trusted markup from icons.js
-  return svg;
-}
-
-/** Replace <span data-icon="name"> placeholders in static HTML with SVG icons. */
-function hydrateIcons(root = document) {
-  root.querySelectorAll("[data-icon]").forEach((el) => el.replaceWith(icon(el.dataset.icon)));
-}
-
-let tipCount = 0;
-/** Attach a short tooltip (popover="hint" opened by interestfor) to a button or link. */
-function tip(trigger, text) {
-  if (!text) return trigger;
-  const id = `tip-${++tipCount}`;
-  const pop = h("div", { id, class: "tip" }, text);
-  pop.setAttribute("popover", "hint"); // attribute, not the IDL property (polyfill caveat)
-  trigger.setAttribute("interestfor", id);
-  // Explicit anchor so positioning works where the implicit anchor is not available.
-  trigger.style.setProperty("anchor-name", `--${id}`);
-  pop.style.setProperty("position-anchor", `--${id}`);
-  const name = (trigger.getAttribute("aria-label") || trigger.textContent || "").trim().replace(/\s+/g, " ");
-  if (name !== text) {
-    pop.setAttribute("role", "tooltip");
-    trigger.setAttribute(name ? "aria-describedby" : "aria-labelledby", id);
-  }
-  queueMicrotask(() => trigger.isConnected ? trigger.after(pop) : document.body.append(pop));
-  return trigger;
-}
-
-/** An icon chip with a tooltip: icon + short value, label on hover/focus/long-press. */
-function chip(iconName, value, label, cls = "") {
-  return tip(h("button", { type: "button", class: `chip ${cls}` }, icon(iconName), value), label);
-}
-
-/** Icon-only button with an accessible name and a tooltip of the same words. */
-function iconButton(iconName, label, onclick, cls = "iconbtn") {
-  return tip(h("button", { type: "button", class: cls, "aria-label": label, onclick }, icon(iconName)), label);
-}
-
-function loadTooltipPolyfill() {
-  if ("interestForElement" in HTMLButtonElement.prototype) return;
-  const s = document.createElement("script");
-  s.src = "/static/vendor/interestfor/interestfor.min.js";
-  document.head.append(s);
-}
 
 const TOPIC_ICON = {
   timing: "calendar", duration: "clock", travelers: "users", budget: "wallet", pace: "gauge",
@@ -493,8 +418,10 @@ $("#btn-show").addEventListener("click", () => { stopSpeaking(); nextRound().cat
 // ------------------------------------------------------------------ presentation
 
 const deck = createStory({
-  h, icon, chip, tip, api,
+  h, icon, chip, tip,
+  photos: (q, n) => api(`/api/places/photos?q=${encodeURIComponent(q)}&n=${n}&w=1200`),
   config: () => state.config,
+  onShare: (btn) => shareTrip(btn).catch(showError),
   onSlide: (vid, section) => {
     if (vid === state.variationId && section === state.section) return;
     recorder.flush(); // close the segment for what was on screen
@@ -573,6 +500,20 @@ async function nextRound() {
   } catch (e) { puzzle.stop(); show("brief"); throw e; }
   puzzle.stop();
   startShow();
+}
+
+/** Make a read-only link that plays just the story map, and copy it (or open the share sheet). */
+async function shareTrip(btn) {
+  const { url } = await api(`/api/sessions/${state.session.id}/share`, { method: "POST" });
+  const full = new URL(url, location.origin).href;
+  if (navigator.share && matchMedia("(pointer: coarse)").matches) {
+    await navigator.share({ title: "Travia journeys", url: full }).catch(() => {});
+    return;
+  }
+  await navigator.clipboard.writeText(full);
+  $("#caption").textContent = "Link copied";
+  btn.classList.add("done");
+  setTimeout(() => btn.classList.remove("done"), 2000);
 }
 
 async function startShow() {
@@ -723,10 +664,48 @@ async function boot() {
   const recent = await api("/api/sessions").catch(() => []);
   if (recent.length) {
     $("#recent").hidden = false;
-    $("#recent-list").replaceChildren(...recent.slice(0, 5).map((r) => h("li", {},
-      h("a", { href: `#${r.id}`, title: r.summary || "", onclick: () => setTimeout(() => location.reload()) },
-        icon("compass"), h("span", {}, r.summary || "Untitled"),
-        h("small", { class: "muted" }, new Date(r.created_at * 1000).toLocaleDateString())))));
+    $("#recent-list").replaceChildren(...recent.slice(0, 6).map(tripCard));
   }
+}
+
+const STAGE = {
+  starting: ["mic", "Started"], briefing: ["list-checks", "Briefed"], exploring: ["compass", "Exploring"],
+  refining: ["sparkles", "Refining"], planned: ["route", "Planned"],
+};
+
+/** A saved trip: photo, what it is, how far along, and a one-tap Resume. */
+function tripCard(r) {
+  const [stageIcon, stageLabel] = STAGE[r.stage] || STAGE.starting;
+  const fig = h("figure", { class: "ph trip-ph" }, h("span", { class: "ph-icon", "aria-hidden": "true" }, icon("palmtree")));
+  tripPhoto(r).then((url) => {
+    if (!url) return;
+    const img = h("img", { src: url, alt: "", decoding: "async" });
+    img.addEventListener("load", () => fig.classList.add("loaded"));
+    fig.prepend(img);
+  });
+  const resume = () => { location.hash = r.id; location.reload(); };
+  return h("li", {}, h("article", { class: "trip" },
+    fig,
+    h("div", { class: "trip-body" },
+      h("p", { class: "trip-title", title: r.summary || "" }, r.summary || "Untitled trip"),
+      r.options?.length ? h("p", { class: "trip-opts muted" }, r.options.join(" · ")) : null,
+      h("div", { class: "trip-meta" },
+        h("span", { class: `stage stage-${r.stage}` }, icon(stageIcon), stageLabel),
+        h("small", { class: "muted" }, new Date(r.created_at * 1000).toLocaleDateString()))),
+    h("button", { type: "button", class: "btn gold trip-go", onclick: resume, "aria-label": `Resume: ${r.summary || "trip"}` }, icon("play"), "Resume")));
+}
+
+async function tripPhoto(r) {
+  try {
+    if (r.photo_query && state.config.place_photos) {
+      const res = await api(`/api/places/photos?q=${encodeURIComponent(r.photo_query)}&n=1&w=400`);
+      if (res?.photos?.[0]?.url) return res.photos[0].url;
+    }
+    if (r.wiki) {
+      const p = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(r.wiki.replaceAll(" ", "_"))}`).then((x) => (x.ok ? x.json() : null));
+      return p?.thumbnail?.source || null;
+    }
+  } catch { /* fall back to the icon */ }
+  return null;
 }
 boot();

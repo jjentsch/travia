@@ -20,10 +20,23 @@ const KIND_ICON = {
 const GOLD = "#b08a3e";
 const OPENFREEMAP_STYLE = "https://tiles.openfreemap.org/styles/positron";
 
-export function createStory({ h, icon, chip, tip, api, config, onSlide, onPlan, onDone }) {
+/** "10h 30m" + "1h 15m" -> "11h 45m". Unparseable durations are skipped. */
+function sumDurations(list) {
+  let mins = 0, any = false;
+  for (const d of list) {
+    const m = /(?:(\d+(?:\.\d+)?)\s*h)?\s*(?:(\d+)\s*m)?/i.exec(d || "");
+    if (m && (m[1] || m[2])) { any = true; mins += Math.round(parseFloat(m[1] || 0) * 60) + parseInt(m[2] || 0, 10); }
+  }
+  if (!any) return null;
+  const hh = Math.floor(mins / 60), mm = mins % 60;
+  return hh ? `${hh}h${mm ? ` ${mm}m` : ""}` : `${mm}m`;
+}
+
+export function createStory({ h, icon, chip, tip, photos, config, onSlide = () => {}, onPlan, onDone, onShare, shared = false }) {
   const root = document.querySelector("#story");
   const mapEl = root.querySelector(".story-map");
   const cardEl = root.querySelector(".story-card");
+  const compareEl = root.querySelector(".story-compare");
   const tabsEl = root.querySelector(".story-tabs");
   const trackEl = root.querySelector(".story-track");
   const playBtn = root.querySelector(".story-play");
@@ -39,7 +52,7 @@ export function createStory({ h, icon, chip, tip, api, config, onSlide, onPlan, 
 
   function placePhotos(query, n) {
     const k = `${query}|${n}`;
-    if (!photoCache.has(k)) photoCache.set(k, api(`/api/places/photos?q=${encodeURIComponent(query)}&n=${n}&w=1200`).catch(() => null));
+    if (!photoCache.has(k)) photoCache.set(k, photos(query, n).catch(() => null));
     return photoCache.get(k);
   }
   function wikiPhoto(title) {
@@ -113,7 +126,7 @@ export function createStory({ h, icon, chip, tip, api, config, onSlide, onPlan, 
     if (cards.has(i)) return cards.get(i);
     const s = scenes[i];
     const el = buildCard(s);
-    el.classList.add("scard");
+    if (s.kind !== "close") el.classList.add("scard");
     cards.set(i, el);
     return el;
   }
@@ -177,25 +190,56 @@ export function createStory({ h, icon, chip, tip, api, config, onSlide, onPlan, 
           h("ol", { class: "tods" },
             h("li", {}, icon("sunrise"), d.morning), h("li", {}, icon("sun-medium"), d.afternoon), h("li", {}, icon("moon"), d.evening)));
       }
-      case "close": {
-        const reply = h("p", { class: "reply" });
-        const actions = h("div", { class: "card-actions" });
-        const done = tip(h("button", { class: "btn gold" }, icon("message-circle"), "Done"), "Say or type which one you liked, then tap Done");
-        done.addEventListener("click", () => onDone(reply, actions));
-        actions.append(done);
-        return h("article", { class: "close-card" },
-          h("div", { class: "big-icon" }, icon("heart")),
-          h("h2", {}, "Which one?"),
-          h("p", { class: "tagline" }, round.variations.closing_prompt),
-          h("div", { class: "picks" }, round.variations.variations.map((v, oi) =>
-            h("button", { type: "button", class: "pick", onclick: () => seek(scenes[optionStart[oi]].start, true) }, h("span", { class: "num" }, oi + 1), v.title))),
-          reply, actions);
-      }
+      case "close": return buildCompare();
     }
     return h("article", {});
   }
 
+  function buildCompare() {
+    const opts = round.variations.variations;
+    const row = (ic, label, value) => value ? h("li", {}, tip(h("span", { class: "row-icon", tabindex: "0", "aria-label": label }, icon(ic)), label), h("span", {}, value)) : h("li", { class: "empty" });
+    const cols = opts.map((v, oi) => {
+      const sc = round.showcases?.[v.id];
+      const legs = sc?.getting_there || [];
+      const travel = sumDurations(legs.map((g) => g.duration));
+      const nights = v.stops.reduce((a, st) => a + (st.nights || 0), 0);
+      return h("article", { class: "cmp" },
+        photo({ q: sc?.stays?.[0]?.hotel?.place_query, wiki: v.stops[0]?.wikipedia_title, cls: "wide", fallbackIcon: "palmtree" }),
+        h("div", { class: "cmp-head" }, h("span", { class: "num" }, oi + 1), h("h3", {}, v.title)),
+        h("p", { class: "tagline" }, v.tagline),
+        h("ul", { class: "cmp-rows" },
+          row("map-pin", "Route", v.stops.map((st) => st.name).join(" → ")),
+          row("moon", "Nights", nights ? `${nights} nights` : null),
+          row("plane", "Travel time", [travel, v.travel_effort].filter(Boolean).join(" · ")),
+          row("wallet", "Budget per person", v.budget_per_person),
+          row("sun", "Best time / weather", v.best_season),
+          row("sparkles", "Vibe", v.differs_by)),
+        h("div", { class: "cmp-actions" },
+          h("button", { type: "button", class: "btn", onclick: () => seek(scenes[optionStart[oi]].start, true) }, icon("play"), "Watch"),
+          shared ? null : h("button", { type: "button", class: "btn gold", onclick: () => { pause(); onPlan(v); } }, icon("route"), "Plan this")));
+    });
+    const foot = [];
+    if (!shared) {
+      const reply = h("p", { class: "reply" });
+      const actions = h("div", { class: "card-actions" });
+      const done = tip(h("button", { class: "btn gold" }, icon("message-circle"), "Done"), "Say or type which one you liked, then tap Done");
+      done.addEventListener("click", () => onDone(reply, actions));
+      actions.append(done);
+      foot.push(h("p", { class: "tagline" }, round.variations.closing_prompt), reply, actions);
+    }
+    return h("section", { class: "compare", style: `--n:${opts.length}` },
+      h("h2", {}, icon("heart"), "Which one?"),
+      h("div", { class: "cmp-grid" }, cols),
+      h("div", { class: "cmp-foot" }, foot));
+  }
+
   function showCard(i) {
+    if (scenes[i].kind === "close") {
+      compareEl.replaceChildren(cardFor(i));
+      root.classList.add("comparing");
+      return;
+    }
+    root.classList.remove("comparing");
     const next = cardFor(i);
     if (i + 1 < scenes.length) cardFor(i + 1); // start its photos loading
     cardEl.querySelectorAll(".scard.on").forEach((c) => { if (c !== next) { c.classList.remove("on"); c.classList.add("off"); } });
@@ -417,7 +461,8 @@ export function createStory({ h, icon, chip, tip, api, config, onSlide, onPlan, 
     showCard(i);
     camera(s);
     root.querySelector(".story-now").textContent = s.label;
-    root.querySelector(".story-plan").hidden = s.kind === "close";
+    const planBtn = root.querySelector(".story-plan");
+    if (planBtn) planBtn.hidden = s.kind === "close";
     onSlide(s.vid || null, s.kind === "close" ? "close" : sectionOf(s));
     if (s.kind === "close") pause();
   }
@@ -494,7 +539,10 @@ export function createStory({ h, icon, chip, tip, api, config, onSlide, onPlan, 
     markerVid = null;
     trackFor = undefined;
     buildScenes();
-    root.querySelector(".story-plan").onclick = () => { const s = scenes[cur]; if (s?.v) onPlan(s.v); };
+    const planBtn = root.querySelector(".story-plan");
+    if (planBtn) planBtn.onclick = () => { const s = scenes[cur]; if (s?.v) { pause(); onPlan(s.v); } };
+    const shareBtn = root.querySelector(".story-share");
+    if (shareBtn) shareBtn.onclick = () => onShare?.(shareBtn);
     // Don't hold the show for slow tiles; the camera catches up once the map loads.
     initMap().then(() => { if (cur >= 0) { map?.resize(); markerVid = null; camera(scenes[cur]); } });
     await Promise.race([mapReady, new Promise((res) => setTimeout(res, 2500))]);

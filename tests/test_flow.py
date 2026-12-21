@@ -200,3 +200,30 @@ def test_supabase_store():
         raise AssertionError("expected NotFound")
     except NotFound:
         pass
+
+
+def test_showcase_share_and_list(monkeypatch):
+    """Showcases save, the trip list carries stage and photo hints, and a shared
+    link plays the story without the access code but can't be forged or used to
+    fetch arbitrary photos."""
+    llm.MOCK = True
+    sid = client.post("/api/sessions").json()["id"]
+    client.post(f"/api/sessions/{sid}/text", json={"phase": "brainstorm", "text": SAMPLE})
+    client.post(f"/api/sessions/{sid}/analyze")
+    vid = client.post(f"/api/sessions/{sid}/variations").json()["variations"]["variations"][0]["id"]
+    sc = client.post(f"/api/sessions/{sid}/showcase/{vid}").json()
+    assert sc["variation_id"] == vid and sc["days"][0]["where"]
+
+    item = next(x for x in client.get("/api/sessions").json() if x["id"] == sid)
+    assert item["stage"] == "exploring" and item["options"] and item["photo_query"]
+
+    monkeypatch.setattr(server, "ACCESS_CODE", "sunny-beach")
+    code = {"X-Travia-Code": "sunny-beach"}
+    url = client.post(f"/api/sessions/{sid}/share", headers=code).json()["url"]
+    token = url.rsplit("/", 1)[1]
+    assert client.get(url).status_code == 200  # the page itself
+    shared = client.get(f"/api/shared/{token}").json()  # no code needed
+    assert vid in shared["round"]["showcases"] and "segments" not in shared["round"]
+    assert client.get(f"/api/shared/{sid}.forged").status_code == 404
+    assert client.get(f"/api/shared/{token}/photos", params={"q": "Eiffel Tower"}).status_code == 403
+    assert client.get(f"/api/sessions/{sid}").status_code == 401  # the session itself stays private

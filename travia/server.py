@@ -40,7 +40,8 @@ async def require_access_code(request: Request, call_next):
     """When TRAVIA_ACCESS_CODE is set, every API call except /api/config must
     carry it, so a public URL can't be used to spend your Claude credits."""
     path = request.url.path
-    if ACCESS_CODE and path.startswith("/api/") and path != "/api/config":
+    # Shared trips are public and read-only; their signed token is the permission.
+    if ACCESS_CODE and path.startswith("/api/") and path != "/api/config" and not path.startswith("/api/shared/"):
         given = request.headers.get("x-travia-code", "")
         if not hmac.compare_digest(given.encode(), ACCESS_CODE.encode()):
             return JSONResponse({"detail": "Access code required"}, status_code=401)
@@ -98,8 +99,15 @@ def list_sessions():
     items = []
     for s in store.recent(20):
         brief = llm.current_brief(s)
+        rnd = s.rounds[-1] if s.rounds else None
+        opts = rnd.variations.variations if rnd else []
+        first_stay = next((sc.stays[0].hotel for sc in (rnd.showcases.values() if rnd else []) if sc.stays), None)
+        stage = "planned" if s.plans else "refining" if len(s.rounds) > 1 else "exploring" if s.rounds else "briefing" if brief else "starting"
         items.append({"id": s.id, "created_at": s.created_at, "summary": brief.summary if brief else None,
-                      "rounds": len(s.rounds), "plans": len(s.plans)})
+                      "rounds": len(s.rounds), "plans": len(s.plans), "stage": stage,
+                      "options": [v.title for v in opts][:4],
+                      "photo_query": first_stay.place_query if first_stay else None,
+                      "wiki": next((st.wikipedia_title for v in opts for st in v.stops if st.wikipedia_title), None)})
     return items
 
 
@@ -212,6 +220,58 @@ def place_photos(q: str, n: int = 1, w: int = 1600):
         raise HTTPException(502, f"Place photos unavailable: {e}")
 
 
+# ---------------------------------------------------------------- shared trips
+# A shared link plays the latest round's story map and nothing else: no
+# transcript, no brief, no planning, and nothing that calls Claude. The token is
+# the session id plus an HMAC, so links can't be guessed from an id alone.
+
+SHARE_SECRET = (os.environ.get("TRAVIA_SHARE_SECRET") or ACCESS_CODE or "travia-local").encode()
+
+
+def _share_token(sid: str) -> str:
+    sig = hmac.new(b"share:" + SHARE_SECRET, sid.encode(), "sha256").hexdigest()[:20]
+    return f"{sid}.{sig}"
+
+
+def _shared_round(token: str):
+    sid, _, sig = token.partition(".")
+    if not sid or not hmac.compare_digest(_share_token(sid), token):
+        raise HTTPException(404, "This link isn't valid")
+    s = load(sid)
+    rnd = next((r for r in reversed(s.rounds) if r.showcases), None) or (s.rounds[-1] if s.rounds else None)
+    if not rnd:
+        raise HTTPException(404, "Nothing to show yet")
+    return rnd
+
+
+@app.post("/api/sessions/{sid}/share")
+def share(sid: str):
+    s = load(sid)
+    if not s.rounds:
+        raise HTTPException(409, "There are no journeys to share yet")
+    return {"url": f"/s/{_share_token(sid)}"}
+
+
+@app.get("/api/shared/{token}")
+def shared(token: str):
+    rnd = _shared_round(token)
+    return {"round": {"number": rnd.number, "variations": rnd.variations, "showcases": rnd.showcases},
+            "place_photos": bool(places.key()), "carto_key": os.environ.get("CARTO_BASEMAPS_KEY", "").strip() or None}
+
+
+@app.get("/api/shared/{token}/photos")
+def shared_photos(token: str, q: str, n: int = 1, w: int = 1200):
+    """Photos only for places in the shared trip, so the link can't be used as a general photo proxy."""
+    rnd = _shared_round(token)
+    allowed = set()
+    for sc in rnd.showcases.values():
+        allowed.update(x.place_query for x in [*sc.tastes, *sc.eat_nearby, *sc.do_nearby])
+        allowed.update(st.hotel.place_query for st in sc.stays)
+    if q not in allowed:
+        raise HTTPException(403, "Not part of this trip")
+    return place_photos(q, min(n, 4), min(w, 1600))
+
+
 @app.post("/api/sessions/{sid}/feedback")
 def feedback(sid: str):
     s = load(sid)
@@ -263,3 +323,8 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 @app.get("/")
 def index():
     return FileResponse(STATIC / "index.html")
+
+
+@app.get("/s/{token}")
+def shared_page(token: str):
+    return FileResponse(STATIC / "share.html")
