@@ -373,8 +373,12 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
       b.style.setProperty("--p", p);
       b.classList.toggle("on", i === cur);
     });
-    playBtn.replaceChildren(icon(playing ? "pause" : "play"));
-    playBtn.setAttribute("aria-label", playing ? "Pause" : "Play");
+    // Only swap the icon when the state changes: replacing it every frame swallowed taps on the button.
+    if (playBtn.dataset.state !== String(playing)) {
+      playBtn.dataset.state = String(playing);
+      playBtn.replaceChildren(icon(playing ? "pause" : "play"));
+      playBtn.setAttribute("aria-label", playing ? "Pause" : "Play");
+    }
     root.classList.toggle("is-playing", playing);
     return s;
   }
