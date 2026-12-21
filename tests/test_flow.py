@@ -19,6 +19,7 @@ import tempfile
 os.environ["TRAVIA_MOCK_STT"] = "1"
 os.environ["TRAVIA_DATA_DIR"] = tempfile.mkdtemp()  # keep test sessions out of data/
 os.environ.pop("SUPABASE_URL", None)
+os.environ.pop("NEXT_PUBLIC_SUPABASE_URL", None)
 os.environ.pop("TRAVIA_ACCESS_CODE", None)
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 

@@ -115,7 +115,9 @@ class SupabaseStore:
 
 
 def make_store(default_root: Path):
-    url, key = os.environ.get("SUPABASE_URL"), os.environ.get("SUPABASE_SECRET_KEY")
+    # NEXT_PUBLIC_SUPABASE_URL is the name the Vercel Supabase integration uses.
+    url = os.environ.get("SUPABASE_URL") or os.environ.get("NEXT_PUBLIC_SUPABASE_URL")
+    key = os.environ.get("SUPABASE_SECRET_KEY")
     if url and key:
         return SupabaseStore(url, key)
     # On Vercel only /tmp is writable; without Supabase, sessions there are temporary.

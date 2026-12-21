@@ -56,7 +56,7 @@ Vercel environment variables:
 | Variable | Value |
 | --- | --- |
 | `ANTHROPIC_API_KEY` | Your Claude API key (mark Sensitive) |
-| `SUPABASE_URL` | `https://<project-ref>.supabase.co` |
+| `SUPABASE_URL` | `https://<project-ref>.supabase.co` (or `NEXT_PUBLIC_SUPABASE_URL`) |
 | `SUPABASE_SECRET_KEY` | Supabase secret key (`sb_secret_...`, mark Sensitive) |
 | `TRAVIA_ACCESS_CODE` | Any passphrase you choose |
 | `TRAVIA_STT` | `browser` |
