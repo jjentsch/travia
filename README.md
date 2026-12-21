@@ -19,7 +19,7 @@ ant auth login          # or: export ANTHROPIC_API_KEY=sk-ant-...
 uvicorn travia.server:app --port 8000
 ```
 
-Open http://localhost:8000 in Chrome, Edge or Safari and allow the microphone.
+Open http://localhost:8000/app in Chrome, Edge or Safari and allow the microphone.
 
 The first time you speak, faster-whisper downloads the Whisper model
 (about 480 MB for `small`). After that, transcription runs fully on your laptop.
@@ -75,6 +75,7 @@ Vercel environment variables:
 | `TRAVIA_BROWSER_WHISPER_MODEL` | `onnx-community/whisper-base` | Model for browser transcription |
 | `TRAVIA_ACCESS_CODE` | none | Require this code on every API call |
 | `SUPABASE_URL`, `SUPABASE_SECRET_KEY` | none | Store sessions in Supabase instead of local files |
+| `TRAVIA_SITE_URL` | Vercel production URL | Public address used for the landing page's canonical link, share image and sitemap. Set it when you add a custom domain |
 | `GOOGLE_MAPS_API_KEY` | none | Real place photos in the presentation (Places API (New), server-only) |
 | `CARTO_BASEMAPS_KEY` | none | CARTO light basemap for route maps; public, sent to the browser. Without it, OpenStreetMap tiles are used |
 
@@ -115,6 +116,7 @@ Sessions are saved in Supabase when it is configured, otherwise as JSON in `data
 | `static/stt-worker.js` | Whisper in the browser (deployed) |
 | `supabase/migrations/` | Database tables |
 | `travia/mock.py` | Canned responses for mock mode |
+| `static/landing.html` | Public landing page at `/`, self-contained (the app is at `/app`) |
 | `static/` | The single-page UI (plain HTML, CSS, JS; Leaflet vendored) |
 | `tests/test_flow.py` | Full loop in mock mode, plus the real Claude code path against a fake HTTP transport |
 

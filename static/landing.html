@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Travia: the AI trip planner you talk to</title>
+  <meta name="description" content="Say what you're picturing, even if it's only “somewhere sunny with a beach.” Travia shows you two to four trips on a map, listens to what you think, and plans the one you pick.">
+  <link rel="canonical" href="{{SITE}}/">
+  <meta name="theme-color" content="#ffffff">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Travia">
+  <meta property="og:title" content="Travia: the AI trip planner you talk to">
+  <meta property="og:description" content="Talk through a trip idea. See two to four journeys on a map. Get a plan for the one you pick.">
+  <meta property="og:url" content="{{SITE}}/">
+  <meta property="og:image" content="{{SITE}}/static/landing/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="The AI trip planner you talk to, above a map with four example trips">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%2714%27 fill=%27%23b08a3e%27/%3E%3C/svg%3E">
+  <link rel="preload" href="/static/landing/cormorant.woff2" as="font" type="font/woff2" crossorigin>
+  <script>
+    // The app used to live here. Send old bookmarks of a saved trip (/#<id>) to its new address.
+    if (/^#[0-9a-f]{12}$/.test(location.hash)) location.replace("/app" + location.hash);
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      { "@type": "WebSite", "@id": "{{SITE}}/#site", "url": "{{SITE}}/", "name": "Travia", "inLanguage": "en" },
+      {
+        "@type": "WebApplication",
+        "@id": "{{SITE}}/#app",
+        "name": "Travia",
+        "url": "{{SITE}}/",
+        "image": "{{SITE}}/static/landing/og.png",
+        "applicationCategory": "TravelApplication",
+        "operatingSystem": "Any (web browser)",
+        "description": "Travia is an AI trip planner you talk to. It turns a spoken or typed trip idea into two to four journeys shown on a map, refines them from your reactions, and plans the one you pick.",
+        "featureList": [
+          "Speak, type or paste a trip idea",
+          "Follow-up questions about what is missing",
+          "Two to four journeys, each played as a day-by-day map story",
+          "New rounds built from your reactions",
+          "Plans at three levels: essentials, directional and detailed",
+          "Share links that open without an account"
+        ]
+      }
+    ]
+  }
+  </script>
+  <style>
+    @font-face { font-family: Cormorant; src: url(/static/landing/cormorant.woff2) format("woff2"); font-weight: 300 700; font-display: swap; }
+    @font-face { font-family: Inter; src: url(/static/landing/inter.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+    :root {
+      --ink: #1d1b17; --muted: #625d54; --bg: #fff; --panel: #f8f6f1; --line: #e2dccf;
+      --gold: #b08a3e; --gold-ink: #7d5f22;
+      --serif: Cormorant, "Cormorant Garamond", Georgia, serif; --sans: Inter, system-ui, sans-serif;
+      --gutter: clamp(1.25rem, 4vw, 3rem);
+      color-scheme: light;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.55 var(--sans); }
+    h1, h2, h3, p, ol, ul, dl, dd, figure { margin: 0; padding: 0; }
+    ol, ul { list-style: none; }
+    h1, h2, h3 { font-family: var(--serif); font-weight: 500; line-height: 1.05; text-wrap: balance; }
+    h2 { font-size: clamp(2rem, 4.2vw, 3.1rem); letter-spacing: -.01em; }
+    a { color: var(--gold-ink); text-underline-offset: .2em; }
+    :focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
+    svg.i { width: 1.5rem; height: 1.5rem; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+    .wrap { max-width: 76rem; margin-inline: auto; padding-inline: var(--gutter); }
+    .skip { position: absolute; left: -99rem; }
+    .skip:focus { left: 1rem; top: 1rem; z-index: 9; background: #fff; padding: .6rem 1rem; }
+
+    header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: 1.1rem; }
+    .brand { font-family: var(--serif); font-size: 1.6rem; letter-spacing: .18em; text-transform: uppercase; text-decoration: none; }
+    header nav { display: flex; align-items: center; gap: 1.8rem; }
+    header nav a:not(.btn) { color: var(--ink); text-decoration: none; }
+    header nav a:not(.btn):hover { color: var(--gold-ink); text-decoration: underline; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: .7rem 1.4rem; border-radius: 99px; background: var(--ink); color: #fff; font-weight: 500; text-decoration: none; white-space: nowrap; }
+    .btn:hover { background: var(--gold-ink); }
+
+    .hero { padding-block: clamp(2rem, 5vw, 4.2rem) clamp(1.8rem, 4vw, 3rem); display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 1.5rem 4rem; align-items: end; }
+    h1 { font-size: clamp(2.9rem, 7.4vw, 6rem); letter-spacing: -.025em; line-height: .95; }
+    .lede { font-size: 1.12rem; max-width: 34rem; text-wrap: pretty; }
+    .cta { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem 1.1rem; margin-top: 1.4rem; }
+    .cta small { color: var(--muted); font-size: .9rem; }
+
+    /* The demo: pick how much you say, see how far apart the trips are. Radio inputs, no script. */
+    .demo { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; grid-template-columns: minmax(0, 20rem) minmax(0, 1fr); border-radius: 24px; overflow: hidden; background: var(--panel); }
+    .demo legend { float: left; width: 100%; padding: 1.5rem 1.5rem .7rem; color: var(--muted); }
+    .says { display: flex; flex-direction: column; }
+    .say { position: relative; flex: 1; display: flex; align-items: center; padding: 1.1rem 1.5rem; cursor: pointer; border-top: 1px solid var(--line); font: 500 1.42rem/1.18 var(--serif); color: var(--muted); transition: background .2s, color .2s; }
+    .say input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+    .say:hover { color: var(--ink); }
+    .say:has(:checked) { background: #fff; color: var(--ink); box-shadow: inset 4px 0 var(--gold); }
+    .say:has(:focus-visible) { outline: 3px solid var(--gold); outline-offset: -3px; }
+    .panels { min-width: 0; background: #fff; border: 1px solid var(--panel); border-left: 0; border-radius: 0 24px 24px 0; }
+    .panel { display: none; }
+    .demo:has(#b1:checked) #p1, .demo:has(#b2:checked) #p2, .demo:has(#b3:checked) #p3 { display: block; }
+    .map { position: relative; }
+    .map img { display: block; width: 100%; height: auto; }
+    .pin { position: absolute; left: var(--x); top: var(--y); width: 0; height: 0; }
+    .pin::before { content: ""; position: absolute; left: -8px; top: -8px; width: 16px; height: 16px; border-radius: 50%; background: var(--gold); border: 3px solid #fff; box-shadow: 0 1px 5px #0005; }
+    .pin b { position: absolute; bottom: 11px; left: 0; translate: -50% 0; font-weight: 600; font-size: .84rem; line-height: 1.2; white-space: nowrap; background: #fff; padding: .15rem .45rem; border-radius: 6px; box-shadow: 0 1px 4px #0002; }
+    .pin.below b { bottom: auto; top: 11px; }
+    .pin.left b { translate: -88% 0; }
+    .trips { display: flex; flex-wrap: wrap; gap: 1.1rem 1.8rem; padding: 1.2rem 1.5rem 1.6rem; }
+    .trips li { flex: 1 1 9.5rem; font-size: .94rem; line-height: 1.4; color: var(--muted); }
+    .trips strong { display: block; font: 600 1.25rem/1.2 var(--serif); color: var(--ink); }
+    @media (prefers-reduced-motion: no-preference) {
+      .pin { animation: land .5s cubic-bezier(.2, 1.3, .4, 1) backwards; animation-delay: calc(var(--n) * 90ms); }
+      @keyframes land { from { opacity: 0; transform: translateY(-14px); } }
+    }
+
+    main > section { padding-top: clamp(4.5rem, 10vw, 8rem); }
+    .steps { margin-top: 2.4rem; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .steps li { position: relative; padding-right: 1.6rem; }
+    .steps li::before { content: ""; position: absolute; top: 1.5rem; left: 0; right: 0; border-top: 2px dotted var(--gold); }
+    .steps li:last-child::before { display: none; }
+    .steps .dot { position: relative; width: 3rem; height: 3rem; border-radius: 50%; background: #fff; border: 1.5px solid var(--gold); color: var(--gold-ink); display: grid; place-items: center; box-shadow: 0 0 0 8px #fff; }
+    .steps h3 { font-size: 1.6rem; margin: 1.1rem 0 .3rem; }
+    .steps p { color: var(--muted); font-size: .97rem; }
+
+    .sub { margin-top: .8rem; max-width: 40rem; color: var(--muted); font-size: 1.05rem; }
+    .levels { margin-top: 2.4rem; display: grid; grid-template-columns: 1fr 1.25fr 1.6fr; align-items: start; border-top: 1px solid var(--ink); }
+    .levels > div { padding: 1.4rem 1.6rem 1.6rem; border-left: 1px solid var(--line); height: 100%; }
+    .levels > div:first-child { padding-left: 0; border-left: 0; }
+    .levels > div:last-child { padding-right: 0; }
+    .levels h3 { font-size: 1.8rem; }
+    .levels .for { color: var(--muted); margin: .25rem 0 1.1rem; font-size: .97rem; }
+    .levels dt { font-weight: 600; font-size: .95rem; margin-top: .85rem; }
+    .levels dd { color: var(--muted); font-size: .95rem; }
+
+    .faq { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 2rem 4rem; }
+    details { border-bottom: 1px solid var(--line); }
+    .qa details:first-child { border-top: 1px solid var(--line); }
+    summary { list-style: none; display: flex; align-items: center; gap: .8rem; padding: 1.05rem 0; cursor: pointer; font-weight: 500; font-size: 1.06rem; }
+    summary::-webkit-details-marker { display: none; }
+    summary::before { content: ""; width: .5rem; height: .5rem; margin-inline: .15rem; border: solid var(--gold); border-width: 0 2px 2px 0; rotate: -45deg; flex: none; }
+    details[open] summary::before { rotate: 45deg; }
+    summary:hover { color: var(--gold-ink); }
+    details p { padding: 0 0 1.2rem 1.6rem; max-width: 42rem; color: var(--muted); text-wrap: pretty; }
+    @media (prefers-reduced-motion: no-preference) { summary::before { transition: rotate .2s; } }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+    footer { margin-top: clamp(4.5rem, 10vw, 8rem); background: var(--ink); color: #fff; }
+    footer .wrap { padding-block: clamp(3rem, 7vw, 5.5rem) 2rem; }
+    footer h2 { font-size: clamp(2.4rem, 6vw, 4.6rem); max-width: 16ch; }
+    footer .btn { background: #fff; color: var(--ink); }
+    footer .btn:hover { background: #ecdcb8; }
+    footer .cta small, footer .fine { color: #c9c3b6; }
+    footer :focus-visible { outline-color: #fff; }
+    footer .fine { margin-top: 3.5rem; font-size: .88rem; }
+    footer .fine a { color: inherit; }
+
+    @media (max-width: 900px) {
+      header nav a:not(.btn) { display: none; }
+      .hero { grid-template-columns: minmax(0, 1fr); }
+      .demo { grid-template-columns: minmax(0, 1fr); margin-inline: calc(var(--gutter) * -1); border-radius: 0; }
+      .demo legend { padding: 1.1rem var(--gutter) .6rem; }
+      .say { padding: .8rem var(--gutter); font-size: 1.22rem; min-height: 48px; }
+      .panels { border-radius: 0; border: 0; }
+      .trips { padding-inline: var(--gutter); }
+      .steps { grid-template-columns: minmax(0, 1fr); gap: 1.6rem; }
+      .steps li { display: grid; grid-template-columns: 3rem 1fr; column-gap: 1.1rem; padding: 0; }
+      .steps li::before { top: 3rem; bottom: -1.6rem; left: calc(1.5rem - 1px); right: auto; border-top: 0; border-left: 2px dotted var(--gold); }
+      .steps .dot { grid-row: span 2; box-shadow: none; }
+      .steps h3 { margin: 0 0 .15rem; }
+      .levels { grid-template-columns: minmax(0, 1fr); border-top: 0; }
+      .levels > div { border-left: 0; border-top: 1px solid var(--ink); padding-inline: 0; }
+      .faq { grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (max-width: 560px) {
+      .pin b { font-size: .7rem; padding: .1rem .3rem; bottom: 8px; }
+      .pin.below b { top: 8px; }
+      .pin::before { width: 12px; height: 12px; left: -6px; top: -6px; border-width: 2px; }
+      .trips { flex-direction: column; gap: .8rem; }
+      .trips li { flex: none; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="wrap">
+    <a class="brand" href="/">Travia</a>
+    <nav aria-label="Main">
+      <a href="#how">How it works</a>
+      <a href="#plans">Plans</a>
+      <a href="#questions">Questions</a>
+      <a class="btn" href="/app">Open Travia</a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <div class="wrap">
+      <div class="hero">
+        <h1>The AI trip planner you talk to</h1>
+        <div>
+          <p class="lede">Say what you’re picturing. Travia shows you two to four trips on a map, listens to what you think, and plans the one you pick.</p>
+          <div class="cta"><a class="btn" href="/app">Start talking</a><small>Private preview, access code needed</small></div>
+        </div>
+      </div>
+
+      <fieldset class="demo">
+        <div class="says">
+          <legend>The more you say, the closer the trips.</legend>
+          <label class="say"><input type="radio" name="brief" id="b1" checked>“Somewhere sunny with a beach.”</label>
+          <label class="say"><input type="radio" name="brief" id="b2">“A week in May. Europe, by the water, great food.”</label>
+          <label class="say"><input type="radio" name="brief" id="b3">“Seven nights in Crete. An old town, then a quiet beach.”</label>
+        </div>
+        <div class="panels">
+          <div class="panel" id="p1">
+            <div class="map">
+              <img src="/static/landing/map-open.svg" width="960" height="560" alt="World map with routes from Toronto to the Algarve, Tulum, the Maldives and Bali">
+              <div aria-hidden="true">
+                <span class="pin" style="--x:41.4%;--y:37.8%;--n:1"><b>Algarve</b></span>
+                <span class="pin below" style="--x:11.8%;--y:48.6%;--n:2"><b>Tulum</b></span>
+                <span class="pin below" style="--x:71.7%;--y:59.3%;--n:3"><b>Maldives</b></span>
+                <span class="pin below" style="--x:87.4%;--y:67%;--n:4"><b>Bali</b></span>
+              </div>
+            </div>
+            <ul class="trips">
+              <li><strong>Algarve</strong> Cliffs, coves and grilled fish</li>
+              <li><strong>Tulum</strong> Cenotes, ruins and a short flight</li>
+              <li><strong>Maldives</strong> One island, nothing to do</li>
+              <li><strong>Bali</strong> Rice terraces, then surf</li>
+            </ul>
+          </div>
+          <div class="panel" id="p2">
+            <div class="map">
+              <img src="/static/landing/map-directional.svg" width="960" height="560" loading="lazy" alt="Map of southern Europe marking the Algarve, the Amalfi Coast and Crete">
+              <div aria-hidden="true">
+                <span class="pin" style="--x:15.6%;--y:70%;--n:1"><b>Algarve</b></span>
+                <span class="pin" style="--x:62.7%;--y:53.8%;--n:2"><b>Amalfi Coast</b></span>
+                <span class="pin" style="--x:84.2%;--y:78.2%;--n:3"><b>Crete</b></span>
+              </div>
+            </div>
+            <ul class="trips">
+              <li><strong>Algarve</strong> Seafood towns and long walks above the sea</li>
+              <li><strong>Amalfi Coast</strong> Ferries, lemon groves and late dinners</li>
+              <li><strong>Crete</strong> Mountain villages and tavernas on the sand</li>
+            </ul>
+          </div>
+          <div class="panel" id="p3">
+            <div class="map">
+              <img src="/static/landing/map-specific.svg" width="960" height="560" loading="lazy" alt="Map of Crete linking Chania to Loutro, Rethymno to Plakias, and Sitia to Kato Zakros">
+              <div aria-hidden="true">
+                <span class="pin" style="--x:24.5%;--y:35.4%;--n:1"><b>Chania</b></span>
+                <span class="pin below left" style="--x:26.3%;--y:54.7%;--n:1"><b>Loutro</b></span>
+                <span class="pin" style="--x:37.7%;--y:44.4%;--n:2"><b>Rethymno</b></span>
+                <span class="pin below" style="--x:35.4%;--y:55.2%;--n:2"><b>Plakias</b></span>
+                <span class="pin" style="--x:84.8%;--y:54.2%;--n:3"><b>Sitia</b></span>
+                <span class="pin below" style="--x:89.4%;--y:60.8%;--n:3"><b>Kato Zakros</b></span>
+              </div>
+            </div>
+            <ul class="trips">
+              <li><strong>Chania, then Loutro</strong> A Venetian harbour, then a village with no road in</li>
+              <li><strong>Rethymno, then Plakias</strong> The shortest drive between the two</li>
+              <li><strong>Sitia, then Kato Zakros</strong> The quiet east, far from the crowds</li>
+            </ul>
+          </div>
+        </div>
+      </fieldset>
+    </div>
+
+    <section id="how" class="wrap" aria-labelledby="how-h">
+      <h2 id="how-h">How Travia plans a trip</h2>
+      <ol class="steps">
+        <li><span class="dot"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19v3"/> <path d="M19 10v2a7 7 0 0 1-14 0v-2"/> <rect x="9" y="2" width="6" height="13" rx="3"/></svg></span><h3>Talk</h3><p>Speak, type or paste your idea. Rambling is fine.</p></li>
+        <li><span class="dot"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/></svg></span><h3>Answer</h3><p>A few questions about what’s missing. Skip any.</p></li>
+        <li><span class="dot"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/> <path d="M15 5.764v15"/> <path d="M9 3.236v15"/></svg></span><h3>Watch</h3><p>Each trip plays day by day: the journey, the hotel, the food, the days out.</p></li>
+        <li><span class="dot"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5"/></svg></span><h3>React</h3><p>“Love that.” “Too far.” The next round keeps the first and drops the second.</p></li>
+        <li><span class="dot"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h8.5a1 1 0 0 1 0 7h-11a1 1 0 0 0 0 7H15"/> <circle cx="18" cy="19" r="3"/> <circle cx="6" cy="5" r="3"/></svg></span><h3>Plan</h3><p>Pick one. Travia looks up routes, hotels and restaurants on the web and writes the plan.</p></li>
+      </ol>
+    </section>
+
+    <section id="plans" class="wrap" aria-labelledby="plans-h">
+      <h2 id="plans-h">Three levels of itinerary</h2>
+      <p class="sub">The same week in Crete, planned three ways. An example of what each level covers.</p>
+      <div class="levels">
+        <div>
+          <h3>Essentials</h3>
+          <p class="for">You’ll work out the days yourself.</p>
+          <dl>
+            <dt>Flights</dt><dd>Toronto to Chania, via Athens</dd>
+            <dt>Stays</dt><dd>Four nights in Chania, three in Loutro</dd>
+            <dt>Transfer</dt><dd>Drive to Chora Sfakion, then the ferry</dd>
+          </dl>
+        </div>
+        <div>
+          <h3>Directional</h3>
+          <p class="for">You want a shape, with room to wander.</p>
+          <dl>
+            <dt>Everything in Essentials, plus</dt><dd>A choice of hotels at each stop, and restaurants to try</dd>
+            <dt>Day 2, old Chania</dt><dd>The harbour and the lanes behind it</dd>
+            <dt>Day 3, the west coast</dt><dd>A beach day at Elafonisi</dd>
+          </dl>
+        </div>
+        <div>
+          <h3>Detailed</h3>
+          <p class="for">You want every day thought through.</p>
+          <dl>
+            <dt>Everything in Directional, plus</dt><dd>Each morning, afternoon and evening</dd>
+            <dt>Day 2, morning</dt><dd>Walk the harbour wall to the lighthouse before it gets hot</dd>
+            <dt>Afternoon</dt><dd>Swim at Nea Chora, a short walk west of the old town</dd>
+            <dt>Evening</dt><dd>Dinner under the plane tree in Splantzia square</dd>
+          </dl>
+        </div>
+      </div>
+    </section>
+
+    <section id="questions" class="wrap faq" aria-labelledby="q-h">
+      <h2 id="q-h">Questions</h2>
+      <div class="qa">
+        <details open><summary>What is Travia?</summary><p>Travia is an AI trip planner you talk to. You describe a trip out loud or in writing, it presents two to four journeys on a map, and it plans the one you choose. It runs in a web browser and uses Claude, Anthropic’s AI model.</p></details>
+        <details><summary>What if I don’t know where I want to go?</summary><p>That’s a good place to start. With a loose idea, Travia suggests trips that are far apart, often on different continents, so your reactions narrow it down. With a detailed idea, the trips stay close to what you asked for and differ in pace, route or hotel.</p></details>
+        <details><summary>Do I have to use my voice?</summary><p>No. You can type, or paste notes and messages you already have. The microphone is off until you turn it on.</p></details>
+        <details><summary>Is my voice recorded?</summary><p>Your speech is turned into text inside your browser, and the audio isn’t uploaded. The text is saved with your trip and sent to Claude so it can plan.</p></details>
+        <details><summary>Does Travia book flights and hotels?</summary><p>No. Travia plans and you book, with whichever airline, hotel or agent you like.</p></details>
+        <details><summary>How accurate are the prices and details?</summary><p>Treat prices as estimates. Travia searches the web while it writes a plan, but fares, opening hours and availability change, so each plan lists what to confirm before you book.</p></details>
+        <details><summary>Can I share a trip with the people I’m going with?</summary><p>Yes. A share link plays the trips on the map and compares them side by side. It opens without an account or access code, and it doesn’t show what you said.</p></details>
+        <details><summary>Who can use Travia now?</summary><p>Travia is in private preview. You need an access code to start a trip. Anyone can open a shared one.</p></details>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <h2>So, where are you picturing?</h2>
+      <div class="cta"><a class="btn" href="/app">Start talking</a><small>Private preview, access code needed</small></div>
+      <p class="fine">Travia. Maps made with <a href="https://www.naturalearthdata.com/">Natural Earth</a>.</p>
+    </div>
+  </footer>
+</body>
+</html>

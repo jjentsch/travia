@@ -12,11 +12,12 @@ import logging
 import os
 import time
 import uuid
+from html import escape
 from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -387,8 +388,42 @@ def _page(name: str) -> HTMLResponse:
     return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
-@app.get("/")
-def index():
+def _site_url(request: Request) -> str:
+    """The public address search engines should index. Set TRAVIA_SITE_URL once there is a custom domain."""
+    url = os.environ.get("TRAVIA_SITE_URL", "").strip().rstrip("/")
+    if url:
+        return url
+    host = os.environ.get("VERCEL_PROJECT_PRODUCTION_URL", "").strip()
+    return f"https://{host}" if host else str(request.base_url).rstrip("/")
+
+
+# Vercel's CDN keeps these until the next deploy, so visitors and crawlers don't wait on a cold function.
+PUBLIC_CACHE = {"Cache-Control": "public, max-age=0, s-maxage=86400"}
+
+
+@app.api_route("/", methods=["GET", "HEAD"])
+def landing(request: Request):
+    html = (STATIC / "landing.html").read_text(encoding="utf-8").replace("{{SITE}}", escape(_site_url(request)))
+    return HTMLResponse(html, headers=PUBLIC_CACHE)
+
+
+@app.api_route("/robots.txt", methods=["GET", "HEAD"])
+def robots(request: Request):
+    """Open to every crawler, AI search included. /app and /s/ stay crawlable so their noindex tags are seen."""
+    body = f"User-agent: *\nDisallow: /api/\n\nSitemap: {_site_url(request)}/sitemap.xml\n"
+    return Response(body, media_type="text/plain", headers=PUBLIC_CACHE)
+
+
+@app.api_route("/sitemap.xml", methods=["GET", "HEAD"])
+def sitemap(request: Request):
+    body = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            f"<url><loc>{escape(_site_url(request))}/</loc></url></urlset>\n")
+    return Response(body, media_type="application/xml", headers=PUBLIC_CACHE)
+
+
+@app.get("/app")
+def app_page():
     return _page("index.html")
 
 
