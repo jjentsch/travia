@@ -35,8 +35,54 @@ would change the options the most. Prefer questions about timing, length, who is
 when those are unknown."""
 
 
-def variations_prompt(transcript: str, brief_json: str, history: str, round_number: int) -> str:
+def listen_prompt(round_json: str, reactions: str, board_json: str, dismissed: list[str]) -> str:
+    return f"""You are presenting travel options and listening to the traveler react, live.
+
+<options>
+{round_json}
+</options>
+
+<what_they_said>
+{reactions}
+</what_they_said>
+
+<current_read>
+{board_json}
+</current_read>
+
+<traveler_said_these_are_wrong>
+{"; ".join(dismissed) or "Nothing."}
+</traveler_said_these_are_wrong>
+
+Update your read of what they want: concrete things to keep, things to drop, and things still open.
+Never bring back an item the traveler said is wrong. Keep labels short and concrete."""
+
+
+def board_rules(board) -> str:
+    """The traveler's confirmed keep/drop board as firm rules for the next round."""
+    if not board:
+        return ""
+    keep = [b.label for b in board if b.verdict == "keep"]
+    drop = [b.label for b in board if b.verdict == "drop"]
+    open_ = [b.label for b in board if b.verdict == "open"]
+    lines = ["<board>",
+             "This is what you heard from the traveler during the last round (they could correct it). Treat it as firm rules:"]
+    if keep:
+        lines.append("KEEP (every item must appear in at least one option; build on them, combine them where they fit): " + "; ".join(keep))
+    if drop:
+        lines.append("DROP (never include these, or anything close to them): " + "; ".join(drop))
+    if open_:
+        lines.append("OPEN (still undecided; let the options explore different answers): " + "; ".join(open_))
+    lines.append("For each option, set built_on to the KEEP items it carries (worded exactly as above) and "
+                 "what_changed to a short note on what is new versus the last round and why.")
+    lines.append("</board>")
+    return "\n".join(lines)
+
+
+def variations_prompt(transcript: str, brief_json: str, history: str, round_number: int, board: str = "") -> str:
     return f"""Round {round_number} of the presentation.
+
+{board}
 
 <brief>
 {brief_json}
@@ -57,7 +103,7 @@ English Wikipedia title so the presentation can show a map and a photo. Give eac
 narration, as if you are presenting it in person with the traveler across the table."""
 
 
-def feedback_prompt(brief_json: str, round_json: str, reactions: str) -> str:
+def feedback_prompt(brief_json: str, round_json: str, reactions: str, board_json: str = "[]", dismissed: str = "Nothing.") -> str:
     return f"""You just presented these options:
 
 <options>
@@ -76,7 +122,20 @@ Here is what the traveler said while each option was on screen, and afterwards:
 
 Work out how they felt about each option, update the brief (move liked elements into liked_so_far,
 rejected places and features into rejected_so_far, raise specificity when they narrowed things down),
-and decide what happens next. Choose plan only if they clearly picked one option and want to go ahead."""
+and decide what happens next. Choose plan only if they clearly picked one option and want to go ahead.
+
+<current_read>
+{board_json}
+</current_read>
+
+<traveler_said_these_are_wrong>
+{dismissed}
+</traveler_said_these_are_wrong>
+
+Also build the board: break the options into the concrete parts the traveler reacted to (a destination,
+a resort, an activity, the food, the vibe, the budget, the flight) and mark each keep, drop or open.
+Start from the current read above and update it with anything new; never bring back an item the traveler
+said is wrong. Keep labels short and concrete."""
 
 
 RESEARCH_PROMPT = """You are preparing to write a {level} trip plan for this option:

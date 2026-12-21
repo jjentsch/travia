@@ -18,6 +18,7 @@ from . import mock, prompts
 from .models import (
     BriefUpdate,
     FeedbackResult,
+    Hearing,
     PlanLevel,
     Round,
     Session,
@@ -114,6 +115,8 @@ def _history(session: Session) -> str:
         if rnd.feedback:
             reacts = "; ".join(f"{r.variation_id}={r.sentiment} ({r.notes})" for r in rnd.feedback.reactions)
             line += f" Reactions: {reacts}. Decision: {rnd.feedback.decision}."
+        if rnd.board:
+            line += " Board: " + "; ".join(f"{b.verdict} {b.label}" for b in rnd.board) + "."
         parts.append(line)
     return "\n".join(parts)
 
@@ -141,28 +144,80 @@ def variations(session: Session) -> VariationSet:
     if brief is None:
         raise LLMError("Analyze the brainstorm before asking for variations.")
     round_number = len(session.rounds) + 1
+    board = latest_board(session)
     if MOCK:
-        return mock.variations(brief, round_number)
+        return enforce_board(mock.variations(brief, round_number, board), board)
     prompt = prompts.variations_prompt(
         transcript_text(session),
         brief.model_dump_json(indent=1),
         _history(session),
         round_number,
+        prompts.board_rules(board),
     )
-    return _structured(prompt, VariationSet, effort="high")
+    return enforce_board(_structured(prompt, VariationSet, effort="high"), board)
+
+
+def latest_board(session: Session):
+    """The board from the last round: the traveler's edits if any, else what feedback proposed."""
+    if not session.rounds:
+        return []
+    last = session.rounds[-1]
+    return last.board or (last.feedback.board if last.feedback else [])
+
+
+def enforce_board(vs: VariationSet, board) -> VariationSet:
+    """Drop any option that lands on a place the traveler dropped, as long as one option remains."""
+    dropped = [b.label.lower() for b in board if b.verdict == "drop" and b.kind == "place"]
+    if not dropped:
+        return vs
+    def hits(v):
+        names = [v.title.lower(), *(f"{s.name} {s.country}".lower() for s in v.stops)]
+        return any(d in n or n.split(" ")[0] == d for d in dropped for n in names)
+    kept = [v for v in vs.variations if not hits(v)]
+    if kept and len(kept) < len(vs.variations):
+        log.warning("removed %d option(s) that used a dropped place", len(vs.variations) - len(kept))
+        vs = vs.model_copy(update={"variations": kept})
+    return vs
 
 
 def feedback(session: Session, rnd: Round) -> FeedbackResult:
     brief = current_brief(session)
     reactions = transcript_text(session, {"presentation", "feedback"}, round_number=rnd.number)
     if MOCK:
-        return mock.feedback(brief, rnd, reactions)
+        result = mock.feedback(brief, rnd, reactions)
+        return result.model_copy(update={"board": without_dismissed(result.board, rnd.dismissed)})
     prompt = prompts.feedback_prompt(
         brief.model_dump_json(indent=1),
         rnd.variations.model_dump_json(indent=1, exclude={"round_intro", "closing_prompt"}),
         reactions or "(The traveler said nothing during this round.)",
+        json.dumps([b.model_dump() for b in rnd.board]),
+        "; ".join(rnd.dismissed) or "Nothing.",
     )
-    return _structured(prompt, FeedbackResult, effort="medium")
+    result = _structured(prompt, FeedbackResult, effort="medium")
+    return result.model_copy(update={"board": without_dismissed(result.board, rnd.dismissed)})
+
+
+def without_dismissed(board, dismissed):
+    gone = {d.strip().lower() for d in dismissed}
+    return [b for b in board if b.label.strip().lower() not in gone]
+
+
+def listen(session: Session, rnd: Round) -> Hearing:
+    """Update the running read of the traveler from everything said so far this round. Quick and cheap."""
+    reactions = transcript_text(session, {"presentation", "feedback"}, round_number=rnd.number)
+    if not reactions:
+        return Hearing(board=rnd.board)
+    if MOCK:
+        result = mock.listen(rnd, reactions)
+    else:
+        prompt = prompts.listen_prompt(
+            rnd.variations.model_dump_json(indent=1, include={"variations": {"__all__": {"id", "title", "stops", "highlights", "differs_by"}}}),
+            reactions,
+            json.dumps([b.model_dump() for b in rnd.board]),
+            rnd.dismissed,
+        )
+        result = _structured(prompt, Hearing, effort="low")
+    return Hearing(board=without_dismissed(result.board, rnd.dismissed))
 
 
 def showcase(session: Session, variation: Variation) -> Showcase:

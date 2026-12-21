@@ -133,7 +133,7 @@ svg.i { width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.2em; }
 
 /* presentation: story map (map + card + timeline), below the top bar, not full screen */
 .show { position: fixed; inset: var(--topbar-h, 4.1rem) 0 0 0; background: var(--bg); z-index: 10; }
-.story { position: absolute; inset: 0; display: grid; grid-template-rows: auto 1fr auto auto; gap: .6rem; padding: .7rem 1.2rem 0; }
+.story { position: absolute; inset: 0; display: grid; grid-template-rows: auto 1fr; grid-auto-rows: auto; gap: .6rem; padding: .7rem 1.2rem 0; }
 .story-tabs { display: flex; gap: .4rem; overflow-x: auto; scrollbar-width: none; }
 .tab { display: inline-flex; align-items: center; gap: .5rem; border: 1px solid var(--line); background: #fff; color: var(--muted); border-radius: 99px; padding: .35rem .9rem .35rem .4rem; font: 500 .9rem var(--sans); cursor: pointer; white-space: nowrap; }
 .tab .num { width: 1.6rem; height: 1.6rem; border-radius: 50%; display: grid; place-items: center; background: var(--panel); color: var(--gold-ink); font-weight: 600; }
@@ -174,7 +174,7 @@ svg.i { width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.2em; }
 .ph.loaded .ph-icon { display: none; }
 .ph figcaption { position: absolute; right: .5rem; bottom: .3rem; font-size: .62rem; color: #fff; text-shadow: 0 1px 2px #000a; }
 .ph figcaption a { color: inherit; }
-.ph.thumb figcaption { display: none; }
+.ph.thumb figcaption, .ph:not(.loaded) figcaption { display: none; }
 
 /* card contents */
 ol.legs { list-style: none; padding: 0; margin: 0; display: grid; gap: .8rem; }
@@ -245,6 +245,28 @@ ol.legs .muted { font-size: .88rem; }
 #show-mic[aria-pressed="true"] { background: #d9534a; border-color: #d9534a; color: #fff; }
 .live-dot { width: 10px; height: 10px; border-radius: 50%; background: #d9534a; animation: pulse 1.6s infinite; flex: none; }
 
+/* what I'm hearing: Claude's running read, glanceable; tap a chip to remove a wrong read */
+.story-hearing { display: flex; gap: .4rem; align-items: center; overflow-x: auto; scrollbar-width: none; min-height: 2rem; }
+.hear-label { display: inline-flex; gap: .35rem; align-items: center; font-size: .75rem; letter-spacing: .12em; text-transform: uppercase; color: var(--gold-ink); flex: none; margin-right: .2rem; }
+.hear { display: inline-flex; gap: .35rem; align-items: center; flex: none; border: 1px solid var(--line); background: #fff; border-radius: 99px; padding: .22rem .7rem; font: 500 .85rem var(--sans); color: var(--ink); cursor: pointer; transition: opacity .3s, transform .3s; }
+.hear svg { font-size: .9rem; }
+.hear.keep { border-color: #b08a3e66; background: var(--gold-soft); }
+.hear.keep svg { color: var(--gold-ink); }
+.hear.drop { color: var(--muted); text-decoration: line-through; text-decoration-color: #6e695f88; }
+.hear.open svg { color: var(--muted); }
+.hear.new { animation: hear-in .5s ease both; }
+.hear.gone { opacity: 0; transform: scale(.9); pointer-events: none; }
+@keyframes hear-in { from { opacity: 0; transform: translateY(4px); } }
+.quick.pop { background: var(--gold); color: #fff; border-color: var(--gold); }
+.built-on { display: grid; gap: .4rem; }
+.chip.keep { background: var(--gold-soft); border-color: #b08a3e66; }
+.chip.keep svg { color: var(--gold-ink); }
+.changed { margin: 0; display: flex; gap: .45rem; align-items: center; font-size: .9rem; color: var(--gold-ink); }
+.countdown { font-size: .9rem; color: var(--muted); align-self: center; }
+.rounds { display: inline-flex; gap: .25rem; padding-right: .5rem; margin-right: .2rem; border-right: 1px solid var(--line); flex: none; }
+.round-pill { border: 1px solid var(--line); background: #fff; border-radius: 99px; padding: .35rem .6rem; font: 600 .8rem var(--sans); color: var(--muted); cursor: pointer; }
+.round-pill.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+
 /* compare: all options side by side, over the map and card */
 .story-stage { position: relative; }
 .story-compare { display: none; }
@@ -272,7 +294,8 @@ ol.legs .muted { font-size: .88rem; }
 .share-error { text-align: center; margin-top: 20vh; font-family: var(--serif); font-size: 1.6rem; color: var(--muted); }
 
 @media (prefers-reduced-motion: reduce) {
-  .scard, .mk, .seg .fill { transition: none; }
+  .scard, .mk, .seg .fill, .hear { transition: none; }
+  .hear.new { animation: none; }
   .mic[aria-pressed="true"], .live-dot { animation: none !important; }
 }
 
@@ -311,6 +334,7 @@ ol.legs .muted { font-size: .88rem; }
 @media (max-width: 800px) {
   .caption-bar .caption { display: none; }
   .caption-bar { gap: .4rem; }
+  .quick { width: 2.4rem; height: 2.4rem; }
   .show-type { flex: 1; }
   .story { padding: .5rem .6rem 0; gap: .45rem; grid-template-columns: minmax(0, 1fr); }
   .story-track { gap: 2px; }

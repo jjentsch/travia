@@ -278,10 +278,51 @@ def feedback(sid: str):
     if not s.rounds:
         raise HTTPException(400, "No presentation yet.")
     result = _run(llm.feedback, s, s.rounds[-1])
-    s = load(sid)
-    s.rounds[-1].feedback = result
-    store.save(s)
+
+    def save(fresh):
+        fresh.rounds[-1].feedback = result
+        fresh.rounds[-1].board = result.board
+
+    store.update(sid, save)
     return result
+
+
+@app.post("/api/sessions/{sid}/listen")
+def listen(sid: str):
+    """Refresh Claude's running read of the traveler for the current round."""
+    s = load(sid)
+    if not s.rounds:
+        return {"board": []}
+    rnd = s.rounds[-1]
+    hearing = _run(llm.listen, s, rnd)
+
+    def save(fresh):
+        if fresh.rounds and fresh.rounds[-1].number == rnd.number:
+            fresh.rounds[-1].board = llm.without_dismissed(hearing.board, fresh.rounds[-1].dismissed)
+
+    s = store.update(sid, save)
+    return {"round": rnd.number, "board": s.rounds[-1].board if s else hearing.board}
+
+
+class DismissIn(BaseModel):
+    label: str
+
+
+@app.post("/api/sessions/{sid}/dismiss")
+def dismiss(sid: str, body: DismissIn):
+    """The traveler tapped away something Claude misheard. It stays gone."""
+    label = body.label.strip()[:80]
+
+    def save(fresh):
+        if not fresh.rounds:
+            return
+        rnd = fresh.rounds[-1]
+        if label.lower() not in (d.lower() for d in rnd.dismissed):
+            rnd.dismissed.append(label)
+        rnd.board = llm.without_dismissed(rnd.board, rnd.dismissed)
+
+    s = store.update(sid, save)
+    return {"board": s.rounds[-1].board if s and s.rounds else []}
 
 
 class PlanIn(BaseModel):

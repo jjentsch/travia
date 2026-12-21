@@ -85,6 +85,14 @@ class Variation(BaseModel):
             "Two or three vivid sentences, second person, like a luxury travel agent presenting the option."
         )
     )
+    built_on: list[str] = Field(
+        default_factory=list,
+        description="Round 2 and later: the Keep items from the board that this option carries forward, worded exactly as on the board. Empty in round 1.",
+    )
+    what_changed: Optional[str] = Field(
+        default=None,
+        description="Round 2 and later: at most 14 words on what is new compared with the earlier round, and why. Null in round 1.",
+    )
 
 
 class VariationSet(BaseModel):
@@ -101,6 +109,29 @@ class VariationReaction(BaseModel):
     notes: str = Field(description="What they said about it, in a short phrase.")
 
 
+BoardKind = Literal["place", "stay", "activity", "food", "vibe", "budget", "timing", "travel", "other"]
+
+
+class BoardItem(BaseModel):
+    """One concrete thing the traveler reacted to, kept or dropped for the next round."""
+    label: str = Field(description="The thing itself in 1 to 5 words, e.g. 'Punta Cana', 'adults-only resort', 'long transfers'.")
+    kind: BoardKind
+    verdict: Literal["keep", "drop", "open"] = Field(description="keep = carry forward, drop = never show again, open = unclear or undecided.")
+    from_option: Optional[str] = Field(default=None, description="Id of the option it came from, if any.")
+    quote: Optional[str] = Field(default=None, description="The traveler's own words behind it, at most 12 words. Null if inferred.")
+
+
+class Hearing(BaseModel):
+    """Claude's running read of the traveler during a round, shown as they talk."""
+    board: list[BoardItem] = Field(
+        description=(
+            "Everything concrete heard so far this round, 0 to 10 items: places, resorts, activities, food, vibe, "
+            "budget, timing, travel. Split options into their parts. Keep earlier items unless the traveler changed "
+            "their mind. Only include what they actually said or clearly showed."
+        )
+    )
+
+
 class FeedbackResult(BaseModel):
     brief: TripBrief = Field(description="The brief updated with everything learned from the reactions.")
     reactions: list[VariationReaction]
@@ -114,6 +145,14 @@ class FeedbackResult(BaseModel):
     plan_level: Optional[PlanLevel] = Field(description="Set only if the traveler said how detailed the plan should be.")
     agent_reply: str = Field(description="One sentence back to the traveler, at most 20 words.")
     follow_up_questions: list[FollowUpQuestion] = Field(description="0 to 2 questions, only if something important is still unclear.")
+    board: list[BoardItem] = Field(
+        default_factory=list,
+        description=(
+            "3 to 10 concrete elements from this round's options the traveler reacted to: places, resorts, activities, "
+            "food, vibe, budget, timing, travel. Split options into their parts: 'liked Punta Cana but not the long "
+            "flight' is two items. Use open for things they wavered on or that are still unanswered."
+        ),
+    )
 
 
 # ---------------------------------------------------------------- plan
@@ -268,6 +307,8 @@ class Round(BaseModel):
     variations: VariationSet
     showcases: dict[str, Showcase] = {}
     feedback: Optional[FeedbackResult] = None
+    board: list[BoardItem] = []  # Claude's running read of what the traveler wants, built while they talk
+    dismissed: list[str] = []  # labels the traveler tapped away as wrong; never brought back
 
 
 class Session(BaseModel):

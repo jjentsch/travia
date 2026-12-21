@@ -227,3 +227,32 @@ def test_showcase_share_and_list(monkeypatch):
     assert client.get(f"/api/shared/{sid}.forged").status_code == 404
     assert client.get(f"/api/shared/{token}/photos", params={"q": "Eiffel Tower"}).status_code == 403
     assert client.get(f"/api/sessions/{sid}").status_code == 401  # the session itself stays private
+
+
+def test_listening_between_rounds():
+    """Reactions update the running read; a dismissed read stays gone; the next
+    round carries the keeps forward and never uses a dropped place."""
+    llm.MOCK = True
+    sid = client.post("/api/sessions").json()["id"]
+    client.post(f"/api/sessions/{sid}/text", json={"phase": "brainstorm", "text": SAMPLE})
+    client.post(f"/api/sessions/{sid}/analyze")
+    opts = client.post(f"/api/sessions/{sid}/variations").json()["variations"]["variations"]
+    a, b = opts[0], opts[1]
+    client.post(f"/api/sessions/{sid}/text", json={"phase": "presentation", "variation_id": a["id"], "section": "overview", "text": "I love this one"})
+    client.post(f"/api/sessions/{sid}/text", json={"phase": "presentation", "variation_id": b["id"], "section": "overview", "text": "No, not for us"})
+    board = client.post(f"/api/sessions/{sid}/listen").json()["board"]
+    verdicts = {x["label"]: x["verdict"] for x in board}
+    keep, drop = a["stops"][0]["name"], b["stops"][0]["name"]
+    assert verdicts == {keep: "keep", drop: "drop"}
+
+    client.post(f"/api/sessions/{sid}/text", json={"phase": "feedback", "text": "what about the budget though"})
+    board = client.post(f"/api/sessions/{sid}/listen").json()["board"]
+    assert any(x["verdict"] == "open" for x in board)
+    board = client.post(f"/api/sessions/{sid}/dismiss", json={"label": "budget ceiling"}).json()["board"]
+    assert all(x["label"] != "budget ceiling" for x in board)
+    fb = client.post(f"/api/sessions/{sid}/feedback").json()
+    assert all(x["label"] != "budget ceiling" for x in fb["board"])  # stays gone
+
+    rnd2 = client.post(f"/api/sessions/{sid}/variations").json()["variations"]["variations"]
+    assert all(drop not in [s["name"] for s in v["stops"]] for v in rnd2)
+    assert any(keep in v["built_on"] for v in rnd2) and rnd2[0]["what_changed"]

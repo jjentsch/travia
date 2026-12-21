@@ -91,6 +91,7 @@
         <div class="story-card"></div>
         <div class="story-compare"></div>
       </div>
+      <div class="story-hearing" aria-live="polite" hidden></div>
       <div class="story-controls">
         <button type="button" class="iconbtn story-prev" aria-label="Back"><span data-icon="chevron-left"></span></button>
         <button type="button" class="iconbtn story-play" aria-label="Pause"><span data-icon="pause"></span></button>
@@ -102,6 +103,8 @@
       <p class="story-now" aria-live="off"></p>
       <div class="caption-bar">
         <button id="show-mic" class="iconbtn" aria-pressed="false" aria-label="Record reactions"><span data-icon="mic"></span></button>
+        <button id="quick-love" type="button" class="iconbtn quick" aria-label="Love this"><span data-icon="thumbs-up"></span></button>
+        <button id="quick-pass" type="button" class="iconbtn quick" aria-label="Not for me"><span data-icon="thumbs-down"></span></button>
         <span id="caption" class="caption"></span>
         <form id="show-type" class="show-type">
           <textarea id="show-input" rows="1" placeholder="Your reaction…" aria-label="Type a reaction"></textarea>

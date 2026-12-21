@@ -138,7 +138,7 @@ async function uploadSegment(blob, meta) {
   try {
     const { text } = await api(`/api/sessions/${state.session.id}/audio`, { method: "POST", body: fd });
     if (placeholder) text ? (placeholder.textContent = text, placeholder.classList.remove("pending")) : placeholder.remove();
-    if (text && meta.phase === "presentation") $("#caption").textContent = `“${text}”`;
+    if (text) heard(meta.phase, text);
   } catch (e) {
     placeholder?.remove();
     console.warn("transcription failed", e);
@@ -226,7 +226,7 @@ async function transcribeInBrowser(blob, meta) {
       });
     }
     if (placeholder) text ? (placeholder.textContent = text, placeholder.classList.remove("pending")) : placeholder.remove();
-    if (text && meta.phase === "presentation") $("#caption").textContent = `“${text}”`;
+    if (text) heard(meta.phase, text);
   } catch (e) {
     placeholder?.remove();
     console.warn("browser transcription failed", e);
@@ -298,11 +298,89 @@ $("#show-type").addEventListener("submit", async (e) => {
   if (!text || !state.session) return;
   box.value = "";
   box.blur();
-  $("#caption").textContent = `“${text}”`;
-  await api(`/api/sessions/${state.session.id}/text`, {
-    method: "POST", body: { phase: state.phase, text, variation_id: state.variationId, section: state.section },
-  }).catch(showError);
+  await sendReaction(text);
 });
+
+/** A reaction during the show, typed or tapped, tagged with the option and part on screen. */
+async function sendReaction(text) {
+  const phase = state.phase;
+  await api(`/api/sessions/${state.session.id}/text`, {
+    method: "POST", body: { phase, text, variation_id: state.variationId, section: state.section },
+  }).catch(showError);
+  heard(phase, text);
+}
+
+// Optional one-tap reactions. They feed the same read as talking; nothing depends on them.
+$("#quick-love").addEventListener("click", () => quickTap("love"));
+$("#quick-pass").addEventListener("click", () => quickTap("pass"));
+function quickTap(kind) {
+  const scene = deck.current();
+  if (!scene || !state.session) return;
+  const what = scene.kind === "close" ? "the options" : `${scene.v?.title || ""}: ${scene.label}`;
+  const btn = $(kind === "love" ? "#quick-love" : "#quick-pass");
+  btn.classList.add("pop");
+  setTimeout(() => btn.classList.remove("pop"), 500);
+  sendReaction(kind === "love" ? `(tapped) Love this: ${what}` : `(tapped) Not for me: ${what}`);
+}
+
+// ------------------------------------------------------------------ listening between rounds
+// Everything said, typed or tapped during the show updates Claude's running read
+// ("what I'm hearing"). Once the options have all been seen, reactions also move
+// things forward on their own: Claude decides whether to refine, widen or plan.
+
+let listenTimer = 0, listenBusy = false, listenAgain = false;
+let feedbackTimer = 0, compareUi = null, countdown = 0;
+
+function heard(phase, text) {
+  if (phase !== "presentation" && phase !== "feedback") return;
+  if (state.viewingRound) return; // looking back at an earlier round
+  $("#caption").textContent = text.startsWith("(tapped)") ? "" : `“${text}”`;
+  clearTimeout(listenTimer);
+  listenTimer = setTimeout(refreshHearing, 3500);
+  if (phase === "feedback") scheduleFeedback();
+}
+
+async function refreshHearing() {
+  if (listenBusy) { listenAgain = true; return; }
+  listenBusy = true;
+  try {
+    await waitForUploads();
+    const res = await api(`/api/sessions/${state.session.id}/listen`, { method: "POST" });
+    if (res.round === state.round?.number) { state.round.board = res.board; deck.setHearing(res.board); }
+  } catch (e) { console.warn("listen failed", e); }
+  finally {
+    listenBusy = false;
+    if (listenAgain) { listenAgain = false; refreshHearing(); }
+  }
+}
+
+async function dismissHeard(label) {
+  try {
+    const res = await api(`/api/sessions/${state.session.id}/dismiss`, { method: "POST", body: { label } });
+    state.round.board = res.board;
+    deck.setHearing(res.board);
+  } catch (e) { showError(e); }
+}
+
+/** At the compare, give the traveler a moment to finish, then let Claude decide what's next. */
+function scheduleFeedback() {
+  cancelCountdown();
+  clearTimeout(feedbackTimer);
+  if (compareUi) compareUi.reply.textContent = "Listening…";
+  feedbackTimer = setTimeout(() => compareUi && submitFeedback(compareUi.reply, compareUi.actions), 6000);
+}
+
+function cancelCountdown() {
+  clearInterval(countdown);
+  countdown = 0;
+  compareUi?.actions.querySelector(".countdown")?.remove();
+}
+
+function compareReady(reply, actions, round) {
+  compareUi = { reply, actions, round };
+  // Nothing is required here: talk, type or tap, and Claude moves on. This is just a shortcut.
+  actions.replaceChildren(h("button", { class: "btn", onclick: () => submitFeedback(reply, actions) }, icon("sparkles"), "Next round"));
+}
 $("#show-input").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#show-type").requestSubmit(); }
 });
@@ -429,9 +507,18 @@ const deck = createStory({
     state.section = section;
     state.phase = section === "close" ? "feedback" : "presentation";
   },
-  onPlan: (v) => { deck.pause(); openPlan(v); },
-  onDone: (reply, actions) => submitFeedback(reply, actions),
+  onPlan: (v) => { cancelCountdown(); deck.pause(); openPlan(v); },
+  onCompare: compareReady,
+  onDismiss: (label) => dismissHeard(label),
+  onRound: (r) => viewRound(r),
 });
+
+/** Look back at an earlier round (or return to the latest). Listening pauses while looking back. */
+function viewRound(r) {
+  const latest = state.session.rounds.at(-1);
+  state.viewingRound = r.number === latest.number ? null : r.number;
+  deck.show(r, { rounds: state.session.rounds, hearing: r.board || [] });
+}
 
 // ------------------------------------------------------------------ curating puzzle
 // A puzzle that assembles while journeys are curated. Real milestones drive it:
@@ -473,6 +560,9 @@ function curatingPuzzle() {
 }
 
 async function nextRound() {
+  cancelCountdown();
+  clearTimeout(feedbackTimer);
+  clearTimeout(listenTimer);
   working("Curating journeys");
   const puzzle = curatingPuzzle();
   const brief = puzzle.add("", BRIEF_PIECES);
@@ -496,6 +586,8 @@ async function nextRound() {
       done++; progress();
     }));
     state.round = round;
+    state.session.rounds = [...(state.session.rounds || []).filter((r) => r.number !== round.number), round];
+    state.viewingRound = null;
     await new Promise((r) => setTimeout(r, 700)); // let the last piece land
   } catch (e) { puzzle.stop(); show("brief"); throw e; }
   puzzle.stop();
@@ -522,7 +614,8 @@ async function startShow() {
   $("#caption").textContent = "";
   show("show");
   setShowMic(recorder.running);
-  await deck.show(state.round);
+  compareUi = null;
+  await deck.show(state.round, { rounds: state.session.rounds || [state.round], hearing: state.round.board || [] });
 }
 
 // The mic is opt-in during the show, so it never doubles up with the person's own dictation.
@@ -535,29 +628,38 @@ $("#show-mic").addEventListener("click", async () => {
 });
 
 async function submitFeedback(replyEl, actionsEl) {
-  stopSpeaking();
+  clearTimeout(feedbackTimer);
+  cancelCountdown();
+  if (state.viewingRound) return;
   actionsEl.replaceChildren(h("div", { class: "spinner", "aria-label": "Thinking" }));
   try {
     await waitForUploads();
     const fb = await api(`/api/sessions/${state.session.id}/feedback`, { method: "POST" });
     replyEl.textContent = fb.agent_reply;
+    state.round.board = fb.board;
+    deck.setHearing(fb.board);
     const chosen = state.round.variations.variations.find((v) => v.id === fb.chosen_variation_id);
-    const buttons = [];
-    if (fb.decision === "plan" && chosen) {
-      buttons.push(h("button", { class: "btn gold", onclick: () => openPlan(chosen, fb.plan_level) }, icon("route"), "Plan it"));
-      buttons.push(iconButton("sparkles", "Another round", () => nextRound().catch(showError)));
-    } else {
-      buttons.push(h("button", { class: "btn gold", onclick: () => nextRound().catch(showError) }, icon("sparkles"),
-        fb.decision === "widen" ? "Something different" : "Refine"));
-    }
-    actionsEl.replaceChildren(...buttons);
+    const plan = fb.decision === "plan" && chosen;
+    const go = plan ? () => openPlan(chosen, fb.plan_level) : () => nextRound().catch(showError);
+    const label = plan ? "Planning" : fb.decision === "widen" ? "Something different" : "Next round";
+    // Claude moves on by itself after a short pause; talking or tapping Wait holds it.
+    let left = 8;
+    const count = h("span", { class: "countdown" }, `${label} in ${left}s`);
+    const wait = h("button", { class: "btn", onclick: () => { cancelCountdown(); actionsEl.replaceChildren(nowBtn); } }, icon("pause"), "Wait");
+    const nowBtn = h("button", { class: "btn gold", onclick: () => { cancelCountdown(); go(); } }, icon(plan ? "route" : "sparkles"), plan ? "Plan it" : label);
+    actionsEl.replaceChildren(nowBtn, wait, count);
+    countdown = setInterval(() => {
+      left -= 1;
+      count.textContent = `${label} in ${left}s`;
+      if (left <= 0) { cancelCountdown(); go(); }
+    }, 1000);
   } catch (e) {
     actionsEl.replaceChildren(h("button", { class: "btn gold", onclick: () => submitFeedback(replyEl, actionsEl) }, "Try again"));
     showError(e);
   }
 }
 
-$("#btn-exit").addEventListener("click", () => { deck.pause(); recorder.stop(); setShowMic(false); setMic(false); show("brief"); });
+$("#btn-exit").addEventListener("click", () => { cancelCountdown(); clearTimeout(feedbackTimer); deck.pause(); recorder.stop(); setShowMic(false); setMic(false); show("brief"); });
 
 // No spoken voiceover: the presentation is visual. The recorder keeps listening.
 function stopSpeaking() {}

@@ -7,12 +7,14 @@ from __future__ import annotations
 import re
 
 from .models import (
+    BoardItem,
     BriefUpdate,
     DayPlan,
     DiningPick,
     FeedbackResult,
     FlightLeg,
     FollowUpQuestion,
+    Hearing,
     Hotel,
     HotelStay,
     ItineraryDay,
@@ -103,7 +105,7 @@ def _variation(entry, nights: int | None) -> Variation:
     )
 
 
-def variations(brief: TripBrief, round_number: int) -> VariationSet:
+def variations(brief: TripBrief, round_number: int, board=()) -> VariationSet:
     rejected = " ".join(brief.rejected_so_far).lower()
     liked = " ".join(brief.liked_so_far).lower()
     pool = [c for c in CATALOG if c[0] not in rejected]
@@ -118,9 +120,38 @@ def variations(brief: TripBrief, round_number: int) -> VariationSet:
             if round_number == 1 else
             "I listened closely to what you loved last time. These options lean into exactly that."
         ),
-        variations=[_variation(c, 4 if brief.duration else None) for c in chosen],
+        variations=[_carry(_variation(c, 4 if brief.duration else None), board) for c in chosen],
         closing_prompt="So, which of these stayed with you? We can refine further, or start planning the one you loved.",
     )
+
+
+def _carry(v: Variation, board) -> Variation:
+    keep = [b.label for b in board if b.verdict == "keep"]
+    if not keep:
+        return v
+    return v.model_copy(update={"built_on": keep[:2], "what_changed": f"Leans into {keep[0]}, drops what you passed on."})
+
+
+def _hear(rnd: Round, reactions: str) -> list[BoardItem]:
+    """Keyword stand-in for Claude's read: loved options become keeps, disliked ones drops."""
+    names = {v.id: v.stops[0].name for v in rnd.variations.variations}
+    out: dict[str, BoardItem] = {b.label: b for b in rnd.board}
+    for line in reactions.splitlines():
+        if "budget" in line.lower() or "price" in line.lower():
+            out["budget ceiling"] = BoardItem(label="budget ceiling", kind="budget", verdict="open", quote=line[-60:])
+        m = re.search(r"while viewing ([a-z0-9-]+)[^\]]*\] (.*)", line)
+        if not m or m.group(1) not in names:
+            continue
+        vid, said = m.group(1), m.group(2).lower()
+        verdict = "keep" if any(w in said for w in ("love", "amazing", "yes", "perfect", "great")) else \
+            "drop" if any(w in said for w in ("no", "not", "too", "hate")) else None
+        if verdict:
+            out[names[vid]] = BoardItem(label=names[vid], kind="place", verdict=verdict, from_option=vid, quote=said[:60])
+    return list(out.values())
+
+
+def listen(rnd: Round, reactions: str) -> Hearing:
+    return Hearing(board=_hear(rnd, reactions))
 
 
 def feedback(brief: TripBrief, rnd: Round, reactions: str) -> FeedbackResult:
@@ -152,6 +183,7 @@ def feedback(brief: TripBrief, rnd: Round, reactions: str) -> FeedbackResult:
         plan_level=level,  # type: ignore[arg-type]
         agent_reply="Wonderful, let's make it real." if wants_plan else "I hear you. Let me refine these around what you loved.",
         follow_up_questions=[],
+        board=_hear(rnd, reactions),
     )
 
 

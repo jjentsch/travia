@@ -32,7 +32,7 @@ function sumDurations(list) {
   return hh ? `${hh}h${mm ? ` ${mm}m` : ""}` : `${mm}m`;
 }
 
-export function createStory({ h, icon, chip, tip, photos, config, onSlide = () => {}, onPlan, onDone, onShare, shared = false }) {
+export function createStory({ h, icon, chip, tip, photos, config, onSlide = () => {}, onPlan, onCompare, onShare, onDismiss, onRound, shared = false }) {
   const root = document.querySelector("#story");
   const mapEl = root.querySelector(".story-map");
   const cardEl = root.querySelector(".story-card");
@@ -40,6 +40,8 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
   const tabsEl = root.querySelector(".story-tabs");
   const trackEl = root.querySelector(".story-track");
   const playBtn = root.querySelector(".story-play");
+  const hearingEl = root.querySelector(".story-hearing");
+  let rounds = [];
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   let round = null, scenes = [], optionStart = [], total = 0;
@@ -141,6 +143,7 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
           h("p", { class: "route" }, v.stops.map((st, i) => [i ? icon("arrow-right") : null, st.nights ? `${st.name} ${st.nights}n` : st.name]).flat()),
           h("h2", {}, v.title),
           h("p", { class: "tagline" }, v.tagline),
+          builtOn(v),
           h("ul", { class: "highlights" }, v.highlights.map((x) => h("li", {}, icon("star"), x))),
           h("div", { class: "chips" },
             chip("sun", v.best_season, "Best time"), chip("wallet", v.budget_per_person, "Budget per person"),
@@ -195,6 +198,14 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
     return h("article", {});
   }
 
+  /** Round 2 and later: what this option carried forward from what was heard, and what changed. */
+  function builtOn(v) {
+    if (!v.built_on?.length && !v.what_changed) return null;
+    return h("div", { class: "built-on" },
+      v.built_on?.length ? h("div", { class: "chips" }, v.built_on.map((b) => h("span", { class: "chip keep" }, icon("heart"), b))) : null,
+      v.what_changed ? h("p", { class: "changed" }, icon("sparkles"), v.what_changed) : null);
+  }
+
   function buildCompare() {
     const opts = round.variations.variations;
     const row = (ic, label, value) => value ? h("li", {}, tip(h("span", { class: "row-icon", tabindex: "0", "aria-label": label }, icon(ic)), label), h("span", {}, value)) : h("li", { class: "empty" });
@@ -213,24 +224,24 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
           row("plane", "Travel time", [travel, v.travel_effort].filter(Boolean).join(" · ")),
           row("wallet", "Budget per person", v.budget_per_person),
           row("sun", "Best time / weather", v.best_season),
-          row("sparkles", "Vibe", v.differs_by)),
+          row("sparkles", "Vibe", v.differs_by),
+          row("heart", "Built on", v.built_on?.join(" · "))),
         h("div", { class: "cmp-actions" },
           h("button", { type: "button", class: "btn", onclick: () => seek(scenes[optionStart[oi]].start, true) }, icon("play"), "Watch"),
           shared ? null : h("button", { type: "button", class: "btn gold", onclick: () => { pause(); onPlan(v); } }, icon("route"), "Plan this")));
     });
     const foot = [];
     if (!shared) {
+      // The app fills these in: Claude's reply, and what happens next.
       const reply = h("p", { class: "reply" });
       const actions = h("div", { class: "card-actions" });
-      const done = tip(h("button", { class: "btn gold" }, icon("message-circle"), "Done"), "Say or type which one you liked, then tap Done");
-      done.addEventListener("click", () => onDone(reply, actions));
-      actions.append(done);
       foot.push(h("p", { class: "tagline" }, round.variations.closing_prompt), reply, actions);
+      onCompare?.(reply, actions, round);
     }
     return h("section", { class: "compare", style: `--n:${opts.length}` },
       h("h2", {}, icon("heart"), "Which one?"),
-      h("div", { class: "cmp-grid" }, cols),
-      h("div", { class: "cmp-foot" }, foot));
+      foot.length ? h("div", { class: "cmp-foot" }, foot) : null,
+      h("div", { class: "cmp-grid" }, cols));
   }
 
   function showCard(i) {
@@ -252,9 +263,35 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
 
   // ---------------------------------------------------------------- timeline UI
 
+  // ---------------------------------------------------------------- what I'm hearing
+
+  const KIND = { keep: ["heart", "Keeping"], drop: ["x", "Dropping"], open: ["circle-help", "Still open"] };
+  let heardLabels = new Set();
+  /** Claude's running read of the traveler: glanceable, optional to correct (tap a chip to remove it). */
+  function setHearing(items = []) {
+    if (!hearingEl) return;
+    const order = { keep: 0, open: 1, drop: 2 };
+    const sorted = [...items].sort((a, b) => order[a.verdict] - order[b.verdict]);
+    hearingEl.hidden = !sorted.length;
+    hearingEl.replaceChildren(
+      h("span", { class: "hear-label" }, icon("ear"), "Hearing"),
+      ...sorted.map((b) => {
+        const [ic, verb] = KIND[b.verdict] || KIND.open;
+        const el = h("button", { type: "button", class: `hear ${b.verdict}${heardLabels.has(b.label) ? "" : " new"}`,
+          "aria-label": `${verb}: ${b.label}. Tap to remove if that's wrong.`,
+          onclick: () => { el.classList.add("gone"); onDismiss?.(b.label); } }, icon(ic), b.label);
+        return tip(el, b.quote ? `“${b.quote}” · tap to remove` : "Tap to remove");
+      }));
+    heardLabels = new Set(sorted.map((b) => b.label));
+  }
+
   function renderTabs(oi) {
     const opts = round.variations.variations;
-    tabsEl.replaceChildren(...opts.map((v, i) => h("button", {
+    const trail = rounds.length > 1 ? h("span", { class: "rounds" }, rounds.map((r) => h("button", {
+      type: "button", class: `round-pill ${r.number === round.number ? "on" : ""}`, "aria-current": r.number === round.number ? "true" : null,
+      "aria-label": `Round ${r.number}`, onclick: () => r.number !== round.number && onRound?.(r),
+    }, `R${r.number}`))) : null;
+    tabsEl.replaceChildren(...[trail].filter(Boolean), ...opts.map((v, i) => h("button", {
       type: "button", class: `tab ${i === oi ? "on" : ""}`, "aria-current": i === oi ? "true" : null,
       onclick: () => seek(scenes[optionStart[i]].start, true),
     }, h("span", { class: "num" }, i + 1), h("span", { class: "tab-title" }, v.title))),
@@ -531,8 +568,10 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
     else if (e.key === "ArrowLeft") { e.preventDefault(); step(-1); }
   });
 
-  async function show(r) {
+  async function show(r, opts = {}) {
     round = r;
+    rounds = opts.rounds || [];
+    setHearing(opts.hearing || []);
     document.documentElement.style.setProperty("--topbar-h", `${document.querySelector(".topbar")?.offsetHeight || 0}px`);
     cards.clear();
     cardEl.replaceChildren();
@@ -551,5 +590,6 @@ export function createStory({ h, icon, chip, tip, photos, config, onSlide = () =
     play();
   }
 
-  return { show, play, pause };
+  const current = () => scenes[cur] || null;
+  return { show, play, pause, setHearing, current };
 }
