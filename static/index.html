@@ -22,7 +22,7 @@
   <!-- Home -->
   <section id="view-home" class="view center" hidden>
     <h1>Where to next?</h1>
-    <button id="btn-start" class="mic big" aria-label="Start talking"><span data-icon="mic"></span></button>
+    <button id="btn-start" class="btn gold"><span data-icon="sparkles"></span>Start</button>
     <div id="recent" class="recent" hidden>
       <ul id="recent-list"></ul>
     </div>
@@ -44,8 +44,8 @@
     </div>
     <ol id="live-transcript" class="transcript" aria-live="polite"></ol>
     <form id="type-form" class="type-form">
-      <textarea id="type-input" rows="1" placeholder="Or type…" aria-label="Type instead"></textarea>
-      <button class="iconbtn" type="submit" aria-label="Add"><span data-icon="send"></span></button>
+      <textarea id="type-input" rows="3" placeholder="Type, dictate or paste…" aria-label="Type, dictate or paste"></textarea>
+      <button class="iconbtn" type="submit" aria-label="Add (Ctrl+Enter)"><span data-icon="send"></span></button>
     </form>
     <div class="actions">
       <button id="btn-done-talking" class="btn gold"><span data-icon="circle-check"></span>Done</button>
@@ -86,8 +86,12 @@
   <section id="view-show" class="show" hidden>
     <div id="deck" class="reveal" tabindex="-1"><div class="slides"></div></div>
     <div class="caption-bar">
-      <span id="show-mic" class="live-dot" aria-hidden="true"></span>
+      <button id="show-mic" class="iconbtn" aria-pressed="false" aria-label="Record reactions"><span data-icon="mic"></span></button>
       <span id="caption" class="caption"></span>
+      <form id="show-type" class="show-type">
+        <textarea id="show-input" rows="1" placeholder="Your reaction…" aria-label="Type a reaction"></textarea>
+        <button class="iconbtn" type="submit" aria-label="Add (Enter)"><span data-icon="send"></span></button>
+      </form>
       <button id="btn-exit" class="iconbtn" aria-label="Exit"><span data-icon="x"></span></button>
     </div>
   </section>

@@ -342,18 +342,45 @@ $("#btn-mic").addEventListener("click", async () => {
   } catch (e) { showError(new Error("Microphone access is needed. " + e.message)); }
 });
 
-$("#type-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
+/** Send whatever is in the type box. Typed or pasted text (Granola, Wispr Flow,
+ * system dictation) is stored exactly like a transcribed segment. */
+async function sendTyped() {
   const text = $("#type-input").value.trim();
-  if (!text) return;
+  if (!text || !state.session) return;
   $("#type-input").value = "";
+  autoGrow($("#type-input"));
   addTranscriptLine(text);
   await api(`/api/sessions/${state.session.id}/text`, {
     method: "POST", body: { phase: state.phase, text, question: currentQuestion() },
   }).catch(showError);
-});
+}
+function autoGrow(el) {
+  el.style.height = "auto";
+  el.style.height = Math.min(el.scrollHeight + 2, window.innerHeight * 0.4) + "px";
+}
+$("#type-form").addEventListener("submit", (e) => { e.preventDefault(); sendTyped(); });
+// Long dictation needs plain Enter for new lines; Ctrl/Cmd+Enter sends.
 $("#type-input").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#type-form").requestSubmit(); }
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); sendTyped(); }
+});
+$("#type-input").addEventListener("input", (e) => autoGrow(e.target));
+
+// Typed reactions during the presentation, tagged with the option and section on screen.
+$("#show-type").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const box = $("#show-input");
+  const text = box.value.trim();
+  if (!text || !state.session) return;
+  box.value = "";
+  box.blur();
+  $("#caption").textContent = `“${text}”`;
+  await api(`/api/sessions/${state.session.id}/text`, {
+    method: "POST", body: { phase: state.phase, text, variation_id: state.variationId, section: state.section },
+  }).catch(showError);
+});
+$("#show-input").addEventListener("keydown", (e) => {
+  e.stopPropagation(); // keep arrow keys in the box, not the deck
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#show-type").requestSubmit(); }
 });
 
 // ------------------------------------------------------------------ question cards
@@ -408,7 +435,7 @@ async function startSession() {
   state.session = await api("/api/sessions", { method: "POST" });
   history.replaceState(null, "", `#${state.session.id}`);
   openListen("brainstorm");
-  $("#btn-mic").click(); // the home button means "start talking"
+  $("#type-input").focus(); // type, paste or use own dictation; the mic is one tap away
 }
 
 function openListen(phase) {
@@ -426,6 +453,7 @@ $("#btn-done-talking").addEventListener("click", async () => {
   const btn = $("#btn-done-talking");
   btn.disabled = true;
   try {
+    await sendTyped();
     working("Listening back");
     await waitForUploads();
     recorder.stop(); setMic(false);
@@ -460,7 +488,7 @@ function renderBrief(update) {
   show("brief");
 }
 
-$("#btn-answer").addEventListener("click", () => { stopSpeaking(); openListen("answers"); $("#btn-mic").click(); });
+$("#btn-answer").addEventListener("click", () => { stopSpeaking(); openListen("answers"); $("#type-input").focus(); });
 $("#btn-show").addEventListener("click", () => { stopSpeaking(); nextRound().catch(showError); });
 
 // ------------------------------------------------------------------ presentation
@@ -506,9 +534,18 @@ async function startShow() {
   $("#caption").textContent = "";
   show("show");
   document.documentElement.requestFullscreen?.().catch(() => {});
-  try { await recorder.start(); } catch { $("#caption").textContent = "Mic off"; }
+  setShowMic(recorder.running);
   await deck.show(state.round);
 }
+
+// The mic is opt-in during the show, so it never doubles up with the person's own dictation.
+function setShowMic(on) { $("#show-mic").setAttribute("aria-pressed", String(on)); }
+$("#show-mic").addEventListener("click", async () => {
+  try {
+    if (recorder.running) { recorder.stop(); setShowMic(false); }
+    else { await recorder.start(); setShowMic(true); preloadBrowserWhisper(); }
+  } catch (e) { setShowMic(false); showError(new Error("Microphone access is needed. " + e.message)); }
+});
 
 async function submitFeedback(replyEl, actionsEl) {
   stopSpeaking();
@@ -533,7 +570,7 @@ async function submitFeedback(replyEl, actionsEl) {
   }
 }
 
-$("#btn-exit").addEventListener("click", () => { recorder.stop(); show("brief"); });
+$("#btn-exit").addEventListener("click", () => { recorder.stop(); setShowMic(false); setMic(false); show("brief"); });
 
 // No spoken voiceover: the presentation is visual. The recorder keeps listening.
 function stopSpeaking() {}
