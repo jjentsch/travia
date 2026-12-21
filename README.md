@@ -75,6 +75,8 @@ Vercel environment variables:
 | `TRAVIA_BROWSER_WHISPER_MODEL` | `onnx-community/whisper-base` | Model for browser transcription |
 | `TRAVIA_ACCESS_CODE` | none | Require this code on every API call |
 | `SUPABASE_URL`, `SUPABASE_SECRET_KEY` | none | Store sessions in Supabase instead of local files |
+| `GOOGLE_MAPS_API_KEY` | none | Real place photos in the presentation (Places API (New), server-only) |
+| `CARTO_BASEMAPS_KEY` | none | CARTO light basemap for route maps; public, sent to the browser. Without it, OpenStreetMap tiles are used |
 
 ## How a session flows
 

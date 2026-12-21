@@ -88,6 +88,8 @@ def config():
         "model": llm.MODEL, "mock_llm": llm.MOCK, "mock_stt": stt.MOCK, "web_search": llm.WEB_SEARCH,
         "stt": stt.MODE, "whisper_model": stt.MODEL_SIZE, "browser_whisper_model": stt.BROWSER_MODEL,
         "access_code_required": bool(ACCESS_CODE), "place_photos": bool(places.key()),
+        # Public by design: CARTO basemap keys ride on every tile URL in the browser.
+        "carto_key": os.environ.get("CARTO_BASEMAPS_KEY", "").strip() or None,
     }
 
 

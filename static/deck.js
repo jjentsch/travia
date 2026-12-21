@@ -85,9 +85,13 @@ export function createDeck({ h, icon, chip, tip, api, config, onSlide, onPlan, o
     if (maps.has(el)) { maps.get(el).invalidateSize(); restartRoute(el); return; }
     const legs = JSON.parse(el.dataset.legs);
     const map = L.map(el, { zoomControl: false, attributionControl: true, scrollWheelZoom: false, dragging: true });
-    L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; CARTO',
-    }).addTo(map);
+    // CARTO's light basemap needs a (public) key; without one, use the standard OpenStreetMap tiles.
+    const osm = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+    const cartoKey = config().carto_key;
+    const tiles = cartoKey
+      ? L.tileLayer(`https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png?key=${encodeURIComponent(cartoKey)}`, { attribution: `${osm} &copy; <a href="https://carto.com/attributions">CARTO</a>` })
+      : L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: osm });
+    tiles.addTo(map);
     const pts = [];
     legs.forEach((g, i) => {
       const a = [g.origin_lat, g.origin_lon], b = [g.dest_lat, g.dest_lon];
