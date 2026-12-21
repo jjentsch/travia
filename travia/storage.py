@@ -11,6 +11,7 @@ appended, so segments arriving in parallel never overwrite each other.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 import time
@@ -20,6 +21,8 @@ import httpx
 
 from .models import Segment, Session
 
+
+log = logging.getLogger("travia.storage")
 
 class NotFound(KeyError):
     pass
@@ -75,7 +78,13 @@ class FileStore:
     def recent(self, limit: int = 20) -> list[Session]:
         files = [p for p in self.root.glob("*.json")]
         files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-        return [self.load(p.stem) for p in files[:limit] if not p.stem.endswith(".segments")]
+        out = []
+        for p in files[:limit]:
+            try:
+                out.append(self.load(p.stem))
+            except Exception:  # an old or damaged session should not hide the rest
+                log.warning("skipping unreadable session %s", p.stem)
+        return out
 
 
 class SupabaseStore:
@@ -131,7 +140,13 @@ class SupabaseStore:
         rows = self._check(self.http.get(
             f"{self.base}/sessions", params={"select": "state", "order": "updated_at.desc", "limit": str(limit)},
         )).json()
-        return [Session.model_validate({**row["state"], "segments": []}) for row in rows]
+        out = []
+        for row in rows:
+            try:
+                out.append(Session.model_validate({**row["state"], "segments": []}))
+            except Exception:  # an old or damaged session should not hide the rest
+                log.warning("skipping unreadable session")
+        return out
 
 
 def make_store(default_root: Path):

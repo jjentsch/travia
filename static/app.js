@@ -2,7 +2,7 @@
 // Plain ES modules, no build step.
 
 import { ICONS } from "./icons.js";
-import { createDeck, SECTION_ICON } from "./deck.js";
+import { createStory, SECTION_ICON } from "./story.js";
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -138,7 +138,6 @@ const currentQuestion = () => (state.phase === "answers" ? state.questions[state
 const views = ["home", "listen", "brief", "working", "show", "plan"];
 function show(name) {
   for (const v of views) $(`#view-${v}`).hidden = v !== name;
-  if (name !== "show" && document.fullscreenElement) document.exitFullscreen().catch(() => {});
 }
 function working(title) {
   $("#working-title").textContent = title;
@@ -380,7 +379,6 @@ $("#show-type").addEventListener("submit", async (e) => {
   }).catch(showError);
 });
 $("#show-input").addEventListener("keydown", (e) => {
-  e.stopPropagation(); // keep arrow keys in the box, not the deck
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#show-type").requestSubmit(); }
 });
 
@@ -494,7 +492,7 @@ $("#btn-show").addEventListener("click", () => { stopSpeaking(); nextRound().cat
 
 // ------------------------------------------------------------------ presentation
 
-const deck = createDeck({
+const deck = createStory({
   h, icon, chip, tip, api,
   config: () => state.config,
   onSlide: (vid, section) => {
@@ -504,7 +502,7 @@ const deck = createDeck({
     state.section = section;
     state.phase = section === "close" ? "feedback" : "presentation";
   },
-  onPlan: (v) => openPlan(v),
+  onPlan: (v) => { deck.pause(); openPlan(v); },
   onDone: (reply, actions) => submitFeedback(reply, actions),
 });
 
@@ -582,7 +580,6 @@ async function startShow() {
   state.variationId = state.section = null;
   $("#caption").textContent = "";
   show("show");
-  document.documentElement.requestFullscreen?.().catch(() => {});
   setShowMic(recorder.running);
   await deck.show(state.round);
 }
@@ -619,7 +616,7 @@ async function submitFeedback(replyEl, actionsEl) {
   }
 }
 
-$("#btn-exit").addEventListener("click", () => { recorder.stop(); setShowMic(false); setMic(false); show("brief"); });
+$("#btn-exit").addEventListener("click", () => { deck.pause(); recorder.stop(); setShowMic(false); setMic(false); show("brief"); });
 
 // No spoken voiceover: the presentation is visual. The recorder keeps listening.
 function stopSpeaking() {}
@@ -727,7 +724,7 @@ async function boot() {
   if (recent.length) {
     $("#recent").hidden = false;
     $("#recent-list").replaceChildren(...recent.slice(0, 5).map((r) => h("li", {},
-      h("a", { href: `#${r.id}`, onclick: () => setTimeout(() => location.reload()) },
+      h("a", { href: `#${r.id}`, title: r.summary || "", onclick: () => setTimeout(() => location.reload()) },
         icon("compass"), h("span", {}, r.summary || "Untitled"),
         h("small", { class: "muted" }, new Date(r.created_at * 1000).toLocaleDateString())))));
   }

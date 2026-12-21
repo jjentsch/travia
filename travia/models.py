@@ -247,6 +247,9 @@ class ItineraryDay(BaseModel):
     morning: str = Field(description="At most 6 words.")
     afternoon: str = Field(description="At most 6 words.")
     evening: str = Field(description="At most 6 words.")
+    where: str = Field(default="", description="Town or area where most of the day happens, 1 to 3 words.")
+    latitude: Optional[float] = Field(default=None, description="Latitude of that town or area.")
+    longitude: Optional[float] = Field(default=None, description="Longitude of that town or area.")
 
 
 class Showcase(BaseModel):

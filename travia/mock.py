@@ -227,5 +227,7 @@ def showcase(variation: Variation) -> Showcase:
             ("Sunset aperitivo", "bar", "Spritz as the town lights up")], 1)],
         activity_kinds=["boat", "hike", "food", "culture", "nightlife"],
         days=[ItineraryDay(day=d, title="Arrive and unwind" if d == 1 else "Coast and cove", morning="Slow breakfast on the terrace",
-                           afternoon="Boat out to a quiet cove", evening="Dinner above the harbour") for d in range(1, min(nights, 7) + 1)],
+                           afternoon="Boat out to a quiet cove", evening="Dinner above the harbour",
+                           where=stops[(d - 1) % len(stops)].name, latitude=stops[(d - 1) % len(stops)].latitude,
+                           longitude=stops[(d - 1) % len(stops)].longitude) for d in range(1, min(nights, 7) + 1)],
     )

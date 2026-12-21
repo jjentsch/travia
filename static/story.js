@@ -1,0 +1,507 @@
+// The presentation as a story map that plays on its own.
+//
+// A map (MapLibre GL JS, BSD-3, vendored; OpenFreeMap tiles, no key) sits beside
+// a detail card. A timeline along the bottom shows the whole trip for the option
+// on screen: getting there, the stay, rooms, tastes, where to eat, what to do,
+// and each day. It plays like a video: the camera flies between stops and the
+// card changes with it. Pause, scrub, or tap any part of the timeline to jump.
+// Our own small timeline engine drives it (requestAnimationFrame), so there is
+// no extra animation dependency.
+
+export const SECTION_ICON = {
+  overview: "sparkles", journey: "plane", stay: "bed-double", rooms: "door-open", tastes: "chef-hat",
+  eat: "utensils", do: "compass", days: "calendar", close: "heart",
+};
+const MODE_ICON = { flight: "plane", train: "train-front", car: "car", boat: "ship", transfer: "car", walk: "footprints" };
+const KIND_ICON = {
+  beach: "palmtree", water: "waves", boat: "sailboat", hike: "mountain", culture: "landmark", food: "utensils",
+  wine: "wine", spa: "flower-2", nightlife: "martini", shopping: "shopping-bag", nature: "trees", adventure: "compass", other: "star",
+};
+const GOLD = "#b08a3e";
+const OPENFREEMAP_STYLE = "https://tiles.openfreemap.org/styles/positron";
+
+export function createStory({ h, icon, chip, tip, api, config, onSlide, onPlan, onDone }) {
+  const root = document.querySelector("#story");
+  const mapEl = root.querySelector(".story-map");
+  const cardEl = root.querySelector(".story-card");
+  const tabsEl = root.querySelector(".story-tabs");
+  const trackEl = root.querySelector(".story-track");
+  const playBtn = root.querySelector(".story-play");
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  let round = null, scenes = [], optionStart = [], total = 0;
+  let t = 0, playing = false, cur = -1, last = 0, raf = 0;
+  let map = null, mapReady = null, markers = [], markerVid = null;
+  const cards = new Map();
+  const photoCache = new Map();
+
+  // ---------------------------------------------------------------- photos (Places, then Wikipedia)
+
+  function placePhotos(query, n) {
+    const k = `${query}|${n}`;
+    if (!photoCache.has(k)) photoCache.set(k, api(`/api/places/photos?q=${encodeURIComponent(query)}&n=${n}&w=1200`).catch(() => null));
+    return photoCache.get(k);
+  }
+  function wikiPhoto(title) {
+    const k = `wiki|${title}`;
+    if (!photoCache.has(k)) {
+      photoCache.set(k, fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replaceAll(" ", "_"))}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((p) => (p && (p.originalimage?.source || p.thumbnail?.source)
+          ? { url: p.originalimage?.source || p.thumbnail?.source, attributions: [{ name: "Wikimedia Commons", uri: p.content_urls?.desktop?.page }] }
+          : null))
+        .catch(() => null));
+    }
+    return photoCache.get(k);
+  }
+  function photo({ q, idx = 0, n = 1, wiki, cls = "", fallbackIcon = "image" }) {
+    const fig = h("figure", { class: `ph ${cls}` }, h("span", { class: "ph-icon", "aria-hidden": "true" }, icon(fallbackIcon)));
+    (async () => {
+      let p = null;
+      if (q && config().place_photos) { const r = await placePhotos(q, n); p = r?.photos?.[idx] || r?.photos?.[0]; }
+      if (!p && wiki) p = await wikiPhoto(wiki);
+      if (!p?.url) return;
+      const img = h("img", { src: p.url, alt: "", decoding: "async" });
+      img.addEventListener("load", () => fig.classList.add("loaded"));
+      fig.prepend(img);
+      const credits = (p.attributions || []).filter((a) => a.name);
+      if (credits.length) fig.append(h("figcaption", {}, credits.map((a, i) => [i ? ", " : "", a.uri ? h("a", { href: a.uri, target: "_blank", rel: "noopener" }, a.name) : a.name])));
+    })();
+    return fig;
+  }
+
+  // ---------------------------------------------------------------- scenes
+
+  function buildScenes() {
+    scenes = []; optionStart = [];
+    const opts = round.variations.variations;
+    opts.forEach((v, oi) => {
+      const sc = round.showcases?.[v.id];
+      optionStart.push(scenes.length);
+      const add = (s) => scenes.push({ vid: v.id, v, sc, oi, ...s });
+      add({ kind: "overview", dur: 7, label: v.title });
+      if (sc) {
+        (sc.getting_there || []).forEach((g, i) => add({ kind: "journey", leg: i, dur: 4, label: `${g.origin} to ${g.destination}`, icon: MODE_ICON[g.mode] || "route" }));
+        (sc.stays || []).forEach((st, si) => {
+          add({ kind: "stay", stay: si, dur: 6.5, label: st.hotel.name });
+          if (st.rooms?.length) add({ kind: "rooms", stay: si, dur: 5.5, label: "Rooms" });
+        });
+        if (sc.tastes?.length) add({ kind: "tastes", dur: 5.5, label: "Tastes" });
+        if (sc.eat_nearby?.length) add({ kind: "eat", dur: 2 + 1.6 * sc.eat_nearby.length, label: "Where to eat" });
+        if (sc.do_nearby?.length) add({ kind: "do", dur: 2 + 1.6 * sc.do_nearby.length, label: "Things to do" });
+        (sc.days || []).forEach((d, i) => add({ kind: "days", day: i, dur: 4, label: `Day ${d.day}: ${d.title}`, short: String(d.day) }));
+      }
+    });
+    scenes.push({ kind: "close", dur: 0, label: "Which one?" });
+    let acc = 0;
+    for (const s of scenes) { s.start = acc; acc += s.dur; }
+    total = acc;
+  }
+
+  const sectionOf = (s) => (s.kind === "days" ? `day ${s.sc.days[s.day].day}` : s.kind);
+  const sceneAt = (time) => {
+    for (let i = scenes.length - 1; i >= 0; i--) if (time >= scenes[i].start) return i;
+    return 0;
+  };
+
+  // ---------------------------------------------------------------- cards
+
+  const label = (kind, text) => h("p", { class: "sec-label" }, icon(SECTION_ICON[kind]), text);
+  const list = (items) => h("ul", { class: "spots" }, items);
+
+  function cardFor(i) {
+    if (cards.has(i)) return cards.get(i);
+    const s = scenes[i];
+    const el = buildCard(s);
+    el.classList.add("scard");
+    cards.set(i, el);
+    return el;
+  }
+
+  function buildCard(s) {
+    const { v, sc } = s;
+    switch (s.kind) {
+      case "overview": {
+        const hotel = sc?.stays?.[0]?.hotel;
+        return h("article", {},
+          photo({ q: hotel?.place_query, wiki: v.stops[0]?.wikipedia_title, cls: "wide", fallbackIcon: "palmtree" }),
+          h("p", { class: "route" }, v.stops.map((st, i) => [i ? icon("arrow-right") : null, st.nights ? `${st.name} ${st.nights}n` : st.name]).flat()),
+          h("h2", {}, v.title),
+          h("p", { class: "tagline" }, v.tagline),
+          h("ul", { class: "highlights" }, v.highlights.map((x) => h("li", {}, icon("star"), x))),
+          h("div", { class: "chips" },
+            chip("sun", v.best_season, "Best time"), chip("wallet", v.budget_per_person, "Budget per person"),
+            chip("plane", v.travel_effort, "Getting there"),
+            tip(h("button", { type: "button", class: "chip", "aria-label": "Why this fits" }, icon("info")), v.why_it_fits)));
+      }
+      case "journey": {
+        const legs = sc.getting_there;
+        return h("article", {}, label("journey", "Getting there"),
+          h("ol", { class: "legs" }, legs.map((g, i) => h("li", { class: i === s.leg ? "on" : i < s.leg ? "past" : null },
+            h("span", { class: "leg-icon" }, icon(MODE_ICON[g.mode] || "route")),
+            h("div", {}, h("strong", {}, `${g.origin} → ${g.destination}`), h("span", { class: "muted" }, [g.duration, g.note].filter(Boolean).join(" · ")))))));
+      }
+      case "stay": {
+        const st = sc.stays[s.stay];
+        return h("article", {},
+          photo({ q: st.hotel.place_query, n: 4, idx: 0, cls: "wide", fallbackIcon: "bed-double" }),
+          label("stay", st.style),
+          h("h2", {}, st.hotel.name),
+          h("p", { class: "tagline" }, st.hotel.blurb),
+          h("div", { class: "chips" }, st.features.map((f) => chip("circle-check", f, "Feature"))),
+          st.dining?.length ? h("ul", { class: "mini" }, st.dining.map((d) => h("li", {}, icon("wine"), d))) : null);
+      }
+      case "rooms": {
+        const st = sc.stays[s.stay];
+        return h("article", {}, label("rooms", st.hotel.name),
+          h("div", { class: "rooms" }, st.rooms.map((r, i) => h("div", { class: "room" },
+            photo({ q: st.hotel.place_query, n: 4, idx: i + 1, fallbackIcon: "bed-double" }),
+            h("div", {}, h("strong", {}, r.name), h("ul", { class: "feat" }, r.features.map((f) => h("li", {}, icon("circle-check"), f))))))));
+      }
+      case "tastes":
+        return h("article", {}, label("tastes", "Tastes"),
+          h("div", { class: "tastes" }, sc.tastes.map((x) => h("div", { class: "taste" },
+            photo({ q: x.place_query, fallbackIcon: "chef-hat" }), h("strong", {}, x.name), h("span", { class: "muted" }, x.blurb)))));
+      case "eat":
+        return h("article", {}, label("eat", "Where to eat"),
+          list(sc.eat_nearby.map((x) => h("li", {}, photo({ q: x.place_query, fallbackIcon: "utensils", cls: "thumb" }),
+            h("div", {}, h("strong", {}, x.name), h("span", { class: "muted" }, x.blurb))))));
+      case "do":
+        return h("article", {}, label("do", "Things to do"),
+          list(sc.do_nearby.map((x, i) => h("li", {}, photo({ q: x.place_query, fallbackIcon: KIND_ICON[sc.activity_kinds?.[i]] || "star", cls: "thumb" }),
+            h("div", {}, h("strong", {}, x.name), h("span", { class: "muted" }, x.blurb))))));
+      case "days": {
+        const d = sc.days[s.day];
+        return h("article", { class: "day-card" },
+          h("div", { class: "day-head" }, h("span", { class: "day-num" }, d.day), h("div", {}, h("h2", {}, d.title), d.where ? h("p", { class: "muted" }, icon("map-pin"), d.where) : null)),
+          h("ol", { class: "tods" },
+            h("li", {}, icon("sunrise"), d.morning), h("li", {}, icon("sun-medium"), d.afternoon), h("li", {}, icon("moon"), d.evening)));
+      }
+      case "close": {
+        const reply = h("p", { class: "reply" });
+        const actions = h("div", { class: "card-actions" });
+        const done = tip(h("button", { class: "btn gold" }, icon("message-circle"), "Done"), "Say or type which one you liked, then tap Done");
+        done.addEventListener("click", () => onDone(reply, actions));
+        actions.append(done);
+        return h("article", { class: "close-card" },
+          h("div", { class: "big-icon" }, icon("heart")),
+          h("h2", {}, "Which one?"),
+          h("p", { class: "tagline" }, round.variations.closing_prompt),
+          h("div", { class: "picks" }, round.variations.variations.map((v, oi) =>
+            h("button", { type: "button", class: "pick", onclick: () => seek(scenes[optionStart[oi]].start, true) }, h("span", { class: "num" }, oi + 1), v.title))),
+          reply, actions);
+      }
+    }
+    return h("article", {});
+  }
+
+  function showCard(i) {
+    const next = cardFor(i);
+    if (i + 1 < scenes.length) cardFor(i + 1); // start its photos loading
+    cardEl.querySelectorAll(".scard.on").forEach((c) => { if (c !== next) { c.classList.remove("on"); c.classList.add("off"); } });
+    if (!next.isConnected) cardEl.append(next);
+    next.classList.remove("off");
+    requestAnimationFrame(() => next.classList.add("on"));
+    next.scrollTop = 0;
+    setTimeout(() => cardEl.querySelectorAll(".scard.off").forEach((c) => c.remove()), 600);
+  }
+
+  // ---------------------------------------------------------------- timeline UI
+
+  function renderTabs(oi) {
+    const opts = round.variations.variations;
+    tabsEl.replaceChildren(...opts.map((v, i) => h("button", {
+      type: "button", class: `tab ${i === oi ? "on" : ""}`, "aria-current": i === oi ? "true" : null,
+      onclick: () => seek(scenes[optionStart[i]].start, true),
+    }, h("span", { class: "num" }, i + 1), h("span", { class: "tab-title" }, v.title))),
+    h("button", { type: "button", class: `tab close-tab ${oi == null ? "on" : ""}`, "aria-label": "Which one?", onclick: () => seek(total, false) }, icon("heart")));
+  }
+
+  let trackFor = null;
+  function renderTrack(oi) {
+    trackFor = oi;
+    if (oi == null) { trackEl.replaceChildren(); return; }
+    const from = optionStart[oi], to = oi + 1 < optionStart.length ? optionStart[oi + 1] : scenes.length - 1;
+    const segs = scenes.slice(from, to);
+    const span = segs.reduce((a, s) => a + s.dur, 0);
+    trackEl.style.setProperty("--span", span);
+    trackEl.replaceChildren(...segs.map((s, k) => {
+      const ic = s.icon || SECTION_ICON[s.kind];
+      const b = h("button", {
+        type: "button", class: `seg seg-${s.kind}`, style: `flex-grow:${s.dur}`, "data-i": from + k,
+        "aria-label": s.label, onclick: () => seek(s.start, true),
+      }, h("span", { class: "fill" }), s.kind === "days" ? h("span", { class: "dnum" }, s.short) : icon(ic));
+      b.title = s.label;
+      return b;
+    }));
+  }
+
+  function paintTrack() {
+    const s = scenes[cur];
+    trackEl.querySelectorAll(".seg").forEach((b) => {
+      const i = +b.dataset.i, sc = scenes[i];
+      const p = i < cur ? 1 : i > cur ? 0 : Math.min(1, (t - sc.start) / (sc.dur || 1));
+      b.style.setProperty("--p", p);
+      b.classList.toggle("on", i === cur);
+    });
+    playBtn.replaceChildren(icon(playing ? "pause" : "play"));
+    playBtn.setAttribute("aria-label", playing ? "Pause" : "Play");
+    root.classList.toggle("is-playing", playing);
+    return s;
+  }
+
+  // ---------------------------------------------------------------- map
+
+  function initMap() {
+    if (mapReady) return mapReady;
+    mapReady = (async () => {
+      try {
+        const ml = await import("./vendor/maplibre/maplibre-gl.mjs");
+        const key = config().carto_key;
+        const style = key ? {
+          version: 8,
+          sources: { carto: { type: "raster", tileSize: 256, tiles: ["a", "b", "c"].map((s) => `https://${s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png?key=${encodeURIComponent(key)}`),
+            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>' } },
+          layers: [{ id: "carto", type: "raster", source: "carto" }],
+        } : OPENFREEMAP_STYLE;
+        const m = new ml.Map({ container: mapEl, style, center: [10, 35], zoom: 1.6, attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false });
+        m.ml = ml;
+        m.on("dragstart", () => pause());
+        // Give up on the map (the story still plays) if the style can't load.
+        await new Promise((res, rej) => {
+          const timer = setTimeout(() => rej(new Error("map style timed out")), 12000);
+          m.once("load", () => { clearTimeout(timer); res(); });
+          m.on("error", (e) => { if (!e.sourceId && !m.loaded()) { clearTimeout(timer); rej(e.error || new Error("map error")); } });
+        });
+        const empty = { type: "FeatureCollection", features: [] };
+        m.addSource("route", { type: "geojson", data: empty });
+        m.addSource("drawn", { type: "geojson", data: empty });
+        m.addLayer({ id: "route", type: "line", source: "route", paint: { "line-color": GOLD, "line-width": 2, "line-opacity": 0.35, "line-dasharray": [2, 2] } });
+        m.addLayer({ id: "drawn", type: "line", source: "drawn", layout: { "line-cap": "round" }, paint: { "line-color": GOLD, "line-width": 3.5 } });
+        map = m;
+        return map;
+      } catch (e) {
+        console.warn("map unavailable", e);
+        try { mapEl.replaceChildren(); } catch {}
+        mapEl.classList.add("no-map");
+        mapEl.replaceChildren(h("span", { class: "ph-icon" }, icon("map")));
+        map = null;
+        return null;
+      }
+    })();
+    return mapReady;
+  }
+
+  /** A gentle curve for flights so they read as flights. Coordinates are [lon, lat]. */
+  function arc(g) {
+    const a = [g.origin_lon, g.origin_lat], b = [g.dest_lon, g.dest_lat];
+    const steps = 48, out = [];
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const bend = g.mode === "flight" ? Math.min(14, Math.hypot(dx, dy) * 0.16) : 0;
+    for (let i = 0; i <= steps; i++) {
+      const u = i / steps;
+      out.push([a[0] + dx * u, a[1] + dy * u + Math.sin(Math.PI * u) * bend]);
+    }
+    return out;
+  }
+  const line = (coords) => ({ type: "Feature", geometry: { type: "LineString", coordinates: coords }, properties: {} });
+  const fc = (features) => ({ type: "FeatureCollection", features });
+
+  function optionPoints(sc, v) {
+    const pts = [];
+    for (const g of sc?.getting_there || []) pts.push([g.origin_lon, g.origin_lat], [g.dest_lon, g.dest_lat]);
+    for (const st of sc?.stays || []) pts.push([st.hotel.longitude, st.hotel.latitude]);
+    if (!pts.length) for (const s of v.stops || []) if (s.longitude != null) pts.push([s.longitude, s.latitude]);
+    return pts.filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y));
+  }
+
+  function setOptionOnMap(s) {
+    if (!map || markerVid === s.vid) return;
+    markerVid = s.vid;
+    markers.forEach((m) => m.remove());
+    markers = [];
+    const { sc, v } = s;
+    const add = (lon, lat, cls, ic, text) => {
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) return null;
+      const el = h("div", { class: `mk ${cls}` }, h("span", { class: "mk-dot" }, ic ? icon(ic) : null), text ? h("span", { class: "mk-label" }, text) : null);
+      const m = new map.ml.Marker({ element: el, anchor: "bottom" }).setLngLat([lon, lat]).addTo(map);
+      markers.push(m);
+      return el;
+    };
+    const legs = sc?.getting_there || [];
+    legs.forEach((g, i) => {
+      if (i === 0) add(g.origin_lon, g.origin_lat, "mk-place", null, g.origin);
+      add(g.dest_lon, g.dest_lat, "mk-place", null, g.destination);
+    });
+    if (!legs.length) for (const st of v.stops || []) add(st.longitude, st.latitude, "mk-place", null, st.name);
+    (sc?.stays || []).forEach((st) => add(st.hotel.longitude, st.hotel.latitude, "mk-hotel", "bed-double", st.hotel.name));
+    (sc?.eat_nearby || []).forEach((x, i) => add(x.longitude, x.latitude, `mk-eat mk-i${i}`, "utensils", x.name));
+    (sc?.do_nearby || []).forEach((x, i) => add(x.longitude, x.latitude, `mk-do mk-i${i}`, KIND_ICON[sc.activity_kinds?.[i]] || "star", x.name));
+    map.getSource("route").setData(fc(legs.map((g) => line(arc(g)))));
+    map.getSource("drawn").setData(fc([]));
+  }
+
+  function drawJourney(s, p) {
+    if (!map) return;
+    const legs = s.sc?.getting_there || [];
+    const upto = s.kind === "overview" ? 0 : s.kind === "journey" ? s.leg : legs.length;
+    const feats = [];
+    legs.forEach((g, i) => {
+      const c = arc(g);
+      if (i < upto) feats.push(line(c));
+      else if (i === upto && s.kind === "journey") feats.push(line(c.slice(0, Math.max(2, Math.round(c.length * Math.min(1, p))))));
+    });
+    map.getSource("drawn").setData(fc(feats));
+  }
+
+  function fit(points, opts = {}) {
+    if (!map || !points.length) return;
+    const b = points.reduce((bb, pt) => bb.extend(pt), new map.ml.LngLatBounds(points[0], points[0]));
+    const pad = Math.min(90, Math.round(Math.min(mapEl.clientWidth, mapEl.clientHeight) * 0.18));
+    map.fitBounds(b, { padding: pad, maxZoom: opts.maxZoom ?? 11, pitch: opts.pitch ?? 0, bearing: 0, duration: reduceMotion ? 0 : opts.duration ?? 2200, essential: true });
+  }
+
+  function camera(s) {
+    if (!map) return;
+    mapEl.dataset.scene = s.kind;
+    if (s.kind === "close") {
+      const all = round.variations.variations.flatMap((v) => optionPoints(round.showcases?.[v.id], v));
+      return fit(all, { maxZoom: 5 });
+    }
+    setOptionOnMap(s);
+    const { sc, v } = s;
+    const fly = (lon, lat, zoom, pitch, bearing) => Number.isFinite(lon) && map.flyTo({
+      center: [lon, lat], zoom, pitch, bearing, duration: reduceMotion ? 0 : 2600, curve: 1.3, essential: true,
+    });
+    switch (s.kind) {
+      case "overview": return fit(optionPoints(sc, v), { maxZoom: 8 });
+      case "journey": {
+        const g = sc.getting_there[s.leg];
+        return fit([[g.origin_lon, g.origin_lat], [g.dest_lon, g.dest_lat]], { maxZoom: 10, duration: 1800 });
+      }
+      case "stay": { const x = sc.stays[s.stay].hotel; return fly(x.longitude, x.latitude, 14.5, 50, -15); }
+      case "rooms": case "tastes": {
+        const x = sc.stays[s.kind === "rooms" ? s.stay : 0]?.hotel;
+        return x && fly(x.longitude, x.latitude, 15.2, 55, 20);
+      }
+      case "eat": case "do": {
+        const spots = s.kind === "eat" ? sc.eat_nearby : sc.do_nearby;
+        const hotel = sc.stays?.[0]?.hotel;
+        const pts = spots.map((x) => [x.longitude, x.latitude]);
+        if (hotel) pts.push([hotel.longitude, hotel.latitude]);
+        return fit(pts, { maxZoom: 14, pitch: 30 });
+      }
+      case "days": { const d = sc.days[s.day]; return fly(d.longitude, d.latitude, 11.5, 35, 0); }
+    }
+  }
+
+  // Highlight the place being talked about, in the card and on the map.
+  function focusItem(s, p) {
+    if (s.kind !== "eat" && s.kind !== "do") return;
+    const n = (s.kind === "eat" ? s.sc.eat_nearby : s.sc.do_nearby).length;
+    const k = Math.min(n - 1, Math.floor(p * n));
+    const card = cards.get(cur);
+    card?.querySelectorAll(".spots li").forEach((li, i) => li.classList.toggle("on", i === k));
+    mapEl.querySelectorAll(`.mk-${s.kind}`).forEach((m) => m.classList.toggle("on", m.classList.contains(`mk-i${k}`)));
+    const li = card?.querySelectorAll(".spots li")[k];
+    if (li && li.dataset.seen !== "1") { li.dataset.seen = "1"; li.scrollIntoView({ block: "nearest", behavior: reduceMotion ? "auto" : "smooth" }); }
+  }
+
+  // ---------------------------------------------------------------- engine
+
+  function enter(i) {
+    cur = i;
+    const s = scenes[i];
+    const oi = s.kind === "close" ? null : s.oi;
+    if (trackFor !== oi || !trackEl.childElementCount) { renderTabs(oi); renderTrack(oi); }
+    showCard(i);
+    camera(s);
+    root.querySelector(".story-now").textContent = s.label;
+    root.querySelector(".story-plan").hidden = s.kind === "close";
+    onSlide(s.vid || null, s.kind === "close" ? "close" : sectionOf(s));
+    if (s.kind === "close") pause();
+  }
+
+  function frame(now) {
+    raf = 0;
+    const dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    if (playing) t = Math.min(total, t + dt);
+    const i = sceneAt(t);
+    if (i !== cur) enter(i);
+    const s = scenes[cur];
+    const p = s.dur ? (t - s.start) / s.dur : 1;
+    drawJourney(s, s.kind === "journey" ? easeInOut(p) : 1);
+    focusItem(s, p);
+    paintTrack();
+    if (playing) raf = requestAnimationFrame(frame);
+  }
+  const easeInOut = (x) => (x < 0.5 ? 2 * x * x : 1 - (-2 * x + 2) ** 2 / 2);
+
+  function tick() { if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); } }
+  function play() { if (cur >= 0 && scenes[cur].kind === "close") t = 0; playing = true; tick(); }
+  function pause() { playing = false; tick(); }
+  function toggle() { (playing ? pause : play)(); }
+  /** Jump to a time. `keep` keeps playing if it was playing. */
+  function seek(time, keep = true) {
+    t = Math.max(0, Math.min(total, time));
+    if (!keep) playing = false;
+    cur = -1; // re-enter the scene so camera and card follow
+    tick();
+  }
+  function step(d) {
+    const target = Math.max(0, Math.min(scenes.length - 1, (cur < 0 ? 0 : cur) + d));
+    seek(scenes[target].start, playing);
+  }
+
+  playBtn.addEventListener("click", toggle);
+  root.querySelector(".story-prev").addEventListener("click", () => step(-1));
+  root.querySelector(".story-next").addEventListener("click", () => step(1));
+  // Drag along the track to scrub within the option on screen.
+  trackEl.addEventListener("pointerdown", (e) => {
+    if (trackFor == null) return;
+    const scrub = (ev) => {
+      const r = trackEl.getBoundingClientRect();
+      const from = optionStart[trackFor], to = trackFor + 1 < optionStart.length ? optionStart[trackFor + 1] : scenes.length - 1;
+      const a = scenes[from].start, b = scenes[to].start;
+      t = a + Math.max(0, Math.min(0.999, (ev.clientX - r.left) / r.width)) * (b - a);
+      tick();
+    };
+    const wasPlaying = playing;
+    playing = false;
+    trackEl.setPointerCapture(e.pointerId);
+    scrub(e);
+    const move = (ev) => scrub(ev);
+    const up = () => { trackEl.removeEventListener("pointermove", move); trackEl.removeEventListener("pointerup", up); if (wasPlaying) play(); };
+    trackEl.addEventListener("pointermove", move);
+    trackEl.addEventListener("pointerup", up);
+    e.preventDefault();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (root.closest("[hidden]") || document.querySelector("dialog[open]")) return;
+    const el = document.activeElement;
+    if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+    if (e.key === " " || e.key === "k") { e.preventDefault(); toggle(); }
+    else if (e.key === "ArrowRight") { e.preventDefault(); step(1); }
+    else if (e.key === "ArrowLeft") { e.preventDefault(); step(-1); }
+  });
+
+  async function show(r) {
+    round = r;
+    document.documentElement.style.setProperty("--topbar-h", `${document.querySelector(".topbar")?.offsetHeight || 0}px`);
+    cards.clear();
+    cardEl.replaceChildren();
+    markerVid = null;
+    trackFor = undefined;
+    buildScenes();
+    root.querySelector(".story-plan").onclick = () => { const s = scenes[cur]; if (s?.v) onPlan(s.v); };
+    // Don't hold the show for slow tiles; the camera catches up once the map loads.
+    initMap().then(() => { if (cur >= 0) { map?.resize(); markerVid = null; camera(scenes[cur]); } });
+    await Promise.race([mapReady, new Promise((res) => setTimeout(res, 2500))]);
+    map?.resize();
+    t = 0; cur = -1;
+    play();
+  }
+
+  return { show, play, pause };
+}
