@@ -19,13 +19,13 @@ Phase = Literal["brainstorm", "answers", "presentation", "feedback"]
 # ---------------------------------------------------------------- brief
 
 class FollowUpQuestion(BaseModel):
-    question: str = Field(description="One short, warm question, as a travel agent would ask it out loud.")
-    why: str = Field(description="What the answer will change about the options, in one short phrase.")
+    question: str = Field(description="One short, warm question, at most 10 words.")
+    why: str = Field(description="What the answer changes, at most 6 words.")
     topic: str = Field(description="One word: timing, budget, travelers, pace, region, lodging, interests, duration, or other.")
 
 
 class TripBrief(BaseModel):
-    summary: str = Field(description="Two sentences that capture the trip the traveler is imagining.")
+    summary: str = Field(description="One sentence, at most 20 words, capturing the trip.")
     specificity: Specificity = Field(
         description=(
             "open = only a mood or climate ('somewhere sunny with a beach'); "
@@ -53,7 +53,7 @@ class BriefUpdate(BaseModel):
         description="2 to 4 questions whose answers would most change the options. Never ask about something already answered."
     )
     agent_acknowledgement: str = Field(
-        description="One or two sentences the agent says back, showing it understood, before asking the questions."
+        description="One short sentence, at most 15 words, showing you understood."
     )
 
 
@@ -70,28 +70,27 @@ class Stop(BaseModel):
 
 class Variation(BaseModel):
     id: str = Field(description="Short slug, unique in this round, e.g. 'amalfi-slow'.")
-    title: str = Field(description="Evocative title, 2 to 6 words.")
-    tagline: str = Field(description="One line that sells the feeling.")
-    differs_by: str = Field(description="What sets this option apart from the others in the round, in a few words.")
+    title: str = Field(description="Evocative title, 2 to 5 words.")
+    tagline: str = Field(description="At most 8 words that sell the feeling.")
+    differs_by: str = Field(description="What sets it apart, 2 to 4 words.")
     stops: list[Stop] = Field(description="1 to 4 stops in travel order.")
-    why_it_fits: str = Field(description="One or two sentences tying it to what the traveler said.")
-    highlights: list[str] = Field(description="3 to 5 signature experiences, each under 12 words.")
+    why_it_fits: str = Field(description="One sentence, at most 20 words, tying it to what the traveler said.")
+    highlights: list[str] = Field(description="3 or 4 signature experiences, each 2 to 6 words.")
     best_season: str
-    budget_per_person: str = Field(description="Rough range in the traveler's likely currency, e.g. 'CAD 4,000-6,000 excl. flights'.")
-    travel_effort: str = Field(description="How hard it is to get there and around, e.g. 'One connection, then a 1h transfer'.")
+    budget_per_person: str = Field(description="Short range in the traveler's likely currency, e.g. 'CAD 4-6k pp'.")
+    travel_effort: str = Field(description="At most 6 words, e.g. '1 stop + 1h transfer'.")
     mood_words: list[str] = Field(description="3 or 4 single words for the mood.")
     narration: str = Field(
         description=(
-            "What the agent says while this option is on screen: 80 to 130 words, spoken, second person, "
-            "polished and vivid like a luxury travel agent, ending with a light question inviting a reaction."
+            "Two or three vivid sentences, second person, like a luxury travel agent presenting the option."
         )
     )
 
 
 class VariationSet(BaseModel):
-    round_intro: str = Field(description="Opening words for the presentation, 40 to 70 words, spoken.")
+    round_intro: str = Field(description="One short opening line, at most 15 words.")
     variations: list[Variation]
-    closing_prompt: str = Field(description="What the agent says after the last option, inviting reactions or a choice.")
+    closing_prompt: str = Field(description="One short line inviting a choice, at most 12 words.")
 
 
 # ---------------------------------------------------------------- feedback
@@ -113,7 +112,7 @@ class FeedbackResult(BaseModel):
     )
     chosen_variation_id: Optional[str] = Field(description="Set only when decision is plan.")
     plan_level: Optional[PlanLevel] = Field(description="Set only if the traveler said how detailed the plan should be.")
-    agent_reply: str = Field(description="What the agent says back, 1 to 3 sentences, spoken.")
+    agent_reply: str = Field(description="One sentence back to the traveler, at most 20 words.")
     follow_up_questions: list[FollowUpQuestion] = Field(description="0 to 2 questions, only if something important is still unclear.")
 
 
@@ -196,12 +195,75 @@ class Segment(BaseModel):
     text: str
     round: int = 0
     variation_id: Optional[str] = None
+    question: Optional[str] = None  # the follow-up question on screen while answering
+    section: Optional[str] = None   # presentation section on screen, e.g. "rooms"
     at: float
+
+
+# ---------------------------------------------------------------- showcase (the rich presentation of one option)
+
+TravelMode = Literal["flight", "train", "car", "boat", "transfer", "walk"]
+ActivityKind = Literal["beach", "water", "boat", "hike", "culture", "food", "wine", "spa", "nightlife", "shopping", "nature", "adventure", "other"]
+
+
+class Leg(BaseModel):
+    mode: TravelMode
+    origin: str = Field(description="Place name, e.g. 'Toronto (YYZ)'.")
+    destination: str
+    origin_lat: float
+    origin_lon: float
+    dest_lat: float
+    dest_lon: float
+    duration: str = Field(description="e.g. '8h 40m'.")
+    note: str = Field(description="At most 6 words, e.g. 'overnight, lie-flat seats'.")
+
+
+class Spot(BaseModel):
+    """A real, named place that can be looked up on Google Maps."""
+    name: str = Field(description="Exact real name of the place.")
+    place_query: str = Field(description="Google Maps search text that finds exactly this place, e.g. 'Le Sirenuse Positano'.")
+    kind: str = Field(description="2 or 3 words, e.g. 'seafood trattoria', 'sunset sailing'.")
+    blurb: str = Field(description="At most 10 words.")
+    latitude: float
+    longitude: float
+
+
+class Room(BaseModel):
+    name: str = Field(description="Room or suite category as the hotel names it.")
+    features: list[str] = Field(description="3 features, each 1 to 4 words, e.g. 'private plunge pool'.")
+
+
+class HotelStay(BaseModel):
+    hotel: Spot
+    style: str = Field(description="2 or 3 words, e.g. 'cliffside palazzo'.")
+    features: list[str] = Field(description="3 or 4 signature features, each 1 to 4 words.")
+    rooms: list[Room] = Field(description="2 room categories worth booking, best first.")
+    dining: list[str] = Field(description="2 or 3 restaurants or bars inside the hotel, as 'Name: what it is' in at most 8 words.")
+
+
+class ItineraryDay(BaseModel):
+    day: int
+    title: str = Field(description="2 to 4 words.")
+    morning: str = Field(description="At most 6 words.")
+    afternoon: str = Field(description="At most 6 words.")
+    evening: str = Field(description="At most 6 words.")
+
+
+class Showcase(BaseModel):
+    variation_id: str
+    getting_there: list[Leg] = Field(description="Legs from the traveler's likely home airport to the first stop, then between stops, in order.")
+    stays: list[HotelStay] = Field(description="One hotel per stop, in travel order. Real hotels that exist and fit the brief.")
+    tastes: list[Spot] = Field(description="Signature dishes or food moments, 3 items. name is the dish, place_query finds a restaurant famous for it.")
+    eat_nearby: list[Spot] = Field(description="4 real restaurants near the hotels worth booking.")
+    do_nearby: list[Spot] = Field(description="5 real experiences or places to go.")
+    activity_kinds: list[ActivityKind] = Field(description="One kind per item in do_nearby, same order.")
+    days: list[ItineraryDay] = Field(description="A day-by-day sketch for the whole trip (or 4 sample days if the length is unknown).")
 
 
 class Round(BaseModel):
     number: int
     variations: VariationSet
+    showcases: dict[str, Showcase] = {}
     feedback: Optional[FeedbackResult] = None
 
 

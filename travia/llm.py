@@ -21,6 +21,7 @@ from .models import (
     PlanLevel,
     Round,
     Session,
+    Showcase,
     TripBrief,
     TripPlan,
     Variation,
@@ -97,6 +98,10 @@ def transcript_text(session: Session, phases: set[str] | None = None, round_numb
         tag = seg.phase
         if seg.variation_id:
             tag += f" | while viewing {seg.variation_id}"
+        if seg.section:
+            tag += f" / {seg.section} section"
+        if seg.question:
+            tag += f" | answering: {seg.question}"
         lines.append(f"[{tag}] {seg.text}")
     return "\n".join(lines)
 
@@ -158,6 +163,20 @@ def feedback(session: Session, rnd: Round) -> FeedbackResult:
         reactions or "(The traveler said nothing during this round.)",
     )
     return _structured(prompt, FeedbackResult, effort="medium")
+
+
+def showcase(session: Session, variation: Variation) -> Showcase:
+    """The rich presentation content for one option (hotel, rooms, food, things to do, days)."""
+    brief = current_brief(session)
+    if MOCK:
+        return mock.showcase(variation)
+    prompt = prompts.showcase_prompt(
+        variation.model_dump_json(indent=1, exclude={"narration"}),
+        brief.model_dump_json(indent=1) if brief else "{}",
+    )
+    result = _structured(prompt, Showcase, effort="medium")
+    result.variation_id = variation.id
+    return result
 
 
 def _research(variation: Variation, brief: TripBrief, level: PlanLevel) -> str:
@@ -227,6 +246,6 @@ def schema_report() -> dict:
     from anthropic.lib._parse._transform import to_json_output_format  # type: ignore
 
     out = {}
-    for model in (BriefUpdate, VariationSet, FeedbackResult, TripPlan):
+    for model in (BriefUpdate, VariationSet, FeedbackResult, TripPlan, Showcase):
         out[model.__name__] = len(json.dumps(to_json_output_format(model)))
     return out

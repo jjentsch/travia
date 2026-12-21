@@ -30,6 +30,7 @@ class FileStore:
         self.root = root
         self.root.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
+        self._update_lock = threading.Lock()
 
     def _state(self, sid: str) -> Path:
         return self.root / f"{sid}.json"
@@ -51,7 +52,19 @@ class FileStore:
         return Session.model_validate(data)
 
     def save(self, session: Session) -> None:
-        self._state(session.id).write_text(session.model_dump_json(indent=1, exclude={"segments"}))
+        # Write to a temp file and swap it in, so a concurrent reader never sees a half-written file.
+        path = self._state(session.id)
+        tmp = path.with_suffix(f".{threading.get_ident()}.tmp")
+        tmp.write_text(session.model_dump_json(indent=1, exclude={"segments"}))
+        os.replace(tmp, path)
+
+    def update(self, sid: str, mutate) -> Session:
+        """Load, change and save one session as a single step (no lost updates in this process)."""
+        with self._update_lock:
+            s = self.load(sid)
+            mutate(s)
+            self.save(s)
+            return s
 
     def append_segment(self, sid: str, seg: Segment) -> None:
         if not self._state(sid).exists():
@@ -62,7 +75,7 @@ class FileStore:
     def recent(self, limit: int = 20) -> list[Session]:
         files = [p for p in self.root.glob("*.json")]
         files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-        return [self.load(p.stem) for p in files[:limit]]
+        return [self.load(p.stem) for p in files[:limit] if not p.stem.endswith(".segments")]
 
 
 class SupabaseStore:
@@ -93,7 +106,7 @@ class SupabaseStore:
             raise NotFound(sid)
         segs = self._check(self.http.get(
             f"{self.base}/segments",
-            params={"session_id": f"eq.{sid}", "select": "phase,text,round,variation_id,at", "order": "id.asc"},
+            params={"session_id": f"eq.{sid}", "select": "phase,text,round,variation_id,question,section,at", "order": "id.asc"},
         )).json()
         return Session.model_validate({**rows[0]["state"], "segments": segs})
 
@@ -103,6 +116,13 @@ class SupabaseStore:
             f"{self.base}/sessions", params={"id": f"eq.{session.id}"},
             json={"state": state, "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())},
         ))
+
+    def update(self, sid: str, mutate) -> Session:
+        """Load, change, save. The window between load and save is milliseconds; good enough here."""
+        s = self.load(sid)
+        mutate(s)
+        self.save(s)
+        return s
 
     def append_segment(self, sid: str, seg: Segment) -> None:
         self._check(self.http.post(f"{self.base}/segments", json={"session_id": sid, **seg.model_dump(mode="json")}))

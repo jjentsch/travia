@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import llm, stt
+from . import llm, places, stt
 from .models import Phase, PlanLevel, Round, Segment, Session
 from .storage import NotFound, make_store
 
@@ -65,8 +65,10 @@ def _run(fn, *args):
         raise HTTPException(502, str(e))
 
 
-def _segment(s: Session, phase: Phase, text: str, variation_id: Optional[str]) -> Segment:
-    seg = Segment(phase=phase, text=text, round=len(s.rounds), variation_id=variation_id or None, at=time.time())
+def _segment(s: Session, phase: Phase, text: str, variation_id: Optional[str],
+             question: Optional[str] = None, section: Optional[str] = None) -> Segment:
+    seg = Segment(phase=phase, text=text, round=len(s.rounds), variation_id=variation_id or None,
+                  question=(question or "")[:300] or None, section=(section or "")[:40] or None, at=time.time())
     store.append_segment(s.id, seg)
     return seg
 
@@ -85,7 +87,7 @@ def config():
     return {
         "model": llm.MODEL, "mock_llm": llm.MOCK, "mock_stt": stt.MOCK, "web_search": llm.WEB_SEARCH,
         "stt": stt.MODE, "whisper_model": stt.MODEL_SIZE, "browser_whisper_model": stt.BROWSER_MODEL,
-        "access_code_required": bool(ACCESS_CODE),
+        "access_code_required": bool(ACCESS_CODE), "place_photos": bool(places.key()),
     }
 
 
@@ -117,6 +119,8 @@ def upload_audio(
     audio: UploadFile = File(...),
     phase: Phase = Form(...),
     variation_id: Optional[str] = Form(None),
+    question: Optional[str] = Form(None),
+    section: Optional[str] = Form(None),
 ):
     """Server-side transcription (local installs with faster-whisper)."""
     s = load(sid)
@@ -130,7 +134,7 @@ def upload_audio(
     except stt.Unavailable as e:
         raise HTTPException(501, str(e))
     if text:
-        _segment(s, phase, text, variation_id)
+        _segment(s, phase, text, variation_id, question, section)
     return {"text": text}
 
 
@@ -138,6 +142,8 @@ class TextIn(BaseModel):
     phase: Phase
     text: str
     variation_id: Optional[str] = None
+    question: Optional[str] = None
+    section: Optional[str] = None
 
 
 @app.post("/api/sessions/{sid}/text")
@@ -147,7 +153,7 @@ def add_text(sid: str, body: TextIn):
     text = body.text.strip()
     if not text:
         raise HTTPException(400, "Empty text")
-    return _segment(s, body.phase, text, body.variation_id)
+    return _segment(s, body.phase, text, body.variation_id, body.question, body.section)
 
 
 @app.post("/api/sessions/{sid}/analyze")
@@ -170,6 +176,38 @@ def variations(sid: str):
     s.rounds.append(Round(number=len(s.rounds) + 1, variations=vs))
     store.save(s)
     return s.rounds[-1]
+
+
+@app.post("/api/sessions/{sid}/showcase/{vid}")
+def showcase(sid: str, vid: str):
+    """Rich presentation content for one option. One request per option, so they run in parallel."""
+    s = load(sid)
+    if not s.rounds:
+        raise HTTPException(400, "No presentation yet.")
+    rnd = s.rounds[-1]
+    if vid in rnd.showcases:
+        return rnd.showcases[vid]
+    variation = next((v for v in rnd.variations.variations if v.id == vid), None)
+    if variation is None:
+        raise HTTPException(404, "Unknown option")
+    result = _run(llm.showcase, s, variation)
+
+    def add(fresh: Session):  # other options may have been saved meanwhile
+        if fresh.rounds and fresh.rounds[-1].number == rnd.number:
+            fresh.rounds[-1].showcases[vid] = result
+
+    store.update(sid, add)
+    return result
+
+
+@app.get("/api/places/photos")
+def place_photos(q: str, n: int = 1, w: int = 1600):
+    if not places.key():
+        raise HTTPException(404, "Place photos are not configured")
+    try:
+        return places.photos(q[:200], n, w)
+    except Exception as e:  # network or quota trouble: the UI falls back to other images
+        raise HTTPException(502, f"Place photos unavailable: {e}")
 
 
 @app.post("/api/sessions/{sid}/feedback")

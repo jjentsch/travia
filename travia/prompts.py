@@ -119,3 +119,21 @@ What each level includes:
 
 Use names from the research notes where you have them. Never invent URLs: use a URL only if it appears in
 the research notes, otherwise null. Put anything that must be checked before booking in caveats."""
+
+
+def showcase_prompt(variation_json: str, brief_json: str) -> str:
+    return f"""You are about to present this option to the traveler as a rich, visual presentation.
+
+<option>
+{variation_json}
+</option>
+
+<brief>
+{brief_json}
+</brief>
+
+Fill in everything the presentation shows: how they get there, the hotel at each stop and its best rooms,
+what they will eat, where to eat nearby, what to do, and a day-by-day sketch. Use only real places that
+exist today, with accurate coordinates, and a Google Maps search text that finds each one. Match the brief's
+budget and style. Keep every text field as short as its description says: the screen shows photos and
+icons, not paragraphs."""

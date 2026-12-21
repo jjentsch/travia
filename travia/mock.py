@@ -14,7 +14,13 @@ from .models import (
     FlightLeg,
     FollowUpQuestion,
     Hotel,
+    HotelStay,
+    ItineraryDay,
+    Leg,
+    Room,
     Round,
+    Showcase,
+    Spot,
     Stay,
     Stop,
     Transfer,
@@ -122,7 +128,7 @@ def feedback(brief: TripBrief, rnd: Round, reactions: str) -> FeedbackResult:
     out: list[VariationReaction] = []
     liked, rejected = list(brief.liked_so_far), list(brief.rejected_so_far)
     for line in reactions.splitlines():
-        m = re.search(r"while viewing ([a-z0-9-]+)\] (.*)", line)
+        m = re.search(r"while viewing ([a-z0-9-]+)[^\]]*\] (.*)", line)
         if not m:
             continue
         vid, said = m.group(1), m.group(2).lower()
@@ -185,4 +191,41 @@ def plan(variation: Variation, level: str) -> TripPlan:
         budget_estimate=variation.budget_per_person,
         booking_checklist=["Flights", "Hotels", "Transfers"] + ([] if necess else ["Dinner reservations"]),
         caveats=["This is mock data for testing the interface."],
+    )
+
+
+def showcase(variation: Variation) -> Showcase:
+    stops = variation.stops
+    first = stops[0]
+
+    def spot(name, kind, blurb, dlat=0.01, dlon=0.01, base=first):
+        return Spot(name=name, place_query=f"{name} {base.name}", kind=kind, blurb=blurb,
+                    latitude=base.latitude + dlat, longitude=base.longitude + dlon)
+
+    legs = [Leg(mode="flight", origin="Toronto (YYZ)", destination=first.name, origin_lat=43.68, origin_lon=-79.63,
+                dest_lat=first.latitude, dest_lon=first.longitude, duration="10h 30m", note="one stop, overnight")]
+    legs += [Leg(mode="car", origin=a.name, destination=b.name, origin_lat=a.latitude, origin_lon=a.longitude,
+                 dest_lat=b.latitude, dest_lon=b.longitude, duration="1h 15m", note="private driver")
+             for a, b in zip(stops, stops[1:])]
+    stays = [HotelStay(hotel=spot(f"Example Hotel {s.name}", "boutique hotel", "Sea views from every terrace", base=s),
+                       style="cliffside palazzo", features=["infinity pool", "private beach club", "lemon-garden spa"],
+                       rooms=[Room(name="Sea View Suite", features=["private terrace", "soaking tub", "sunset view"]),
+                              Room(name="Garden Junior Suite", features=["garden access", "king bed", "rain shower"])],
+                       dining=["La Terrazza: rooftop seafood", "Bar Limone: aperitivo at sunset"]) for s in stops]
+    nights = sum(s.nights or 4 for s in stops)
+    return Showcase(
+        variation_id=variation.id, getting_there=legs, stays=stays,
+        tastes=[spot("Spaghetti alle vongole", "pasta", "Clams, garlic, white wine"),
+                spot("Grilled catch of the day", "seafood", "Straight off the boat"),
+                spot("Delizia al limone", "dessert", "Lemon cream sponge")],
+        eat_nearby=[spot(f"Trattoria {i}", "seafood trattoria", "Family-run, terrace over the water", 0.005 * i, -0.004 * i) for i in range(1, 5)],
+        do_nearby=[spot(n, k, b, 0.01 * i, 0.012 * i) for i, (n, k, b) in enumerate([
+            ("Private boat to a hidden cove", "boat day", "Swim stops, prosecco, no crowds"),
+            ("Path of the Gods", "coastal hike", "The coast from 500 m up"),
+            ("Cooking class", "hands-on lunch", "Pasta with a local nonna"),
+            ("Villa gardens", "gardens", "Terraces above the sea"),
+            ("Sunset aperitivo", "bar", "Spritz as the town lights up")], 1)],
+        activity_kinds=["boat", "hike", "food", "culture", "nightlife"],
+        days=[ItineraryDay(day=d, title="Arrive and unwind" if d == 1 else "Coast and cove", morning="Slow breakfast on the terrace",
+                           afternoon="Boat out to a quiet cove", evening="Dinner above the harbour") for d in range(1, min(nights, 7) + 1)],
     )

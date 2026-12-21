@@ -1,6 +1,9 @@
 // Travia front end: brainstorm -> brief -> presentation -> feedback -> plan.
 // Plain ES modules, no build step.
 
+import { ICONS } from "./icons.js";
+import { createDeck } from "./deck.js";
+
 const $ = (sel) => document.querySelector(sel);
 
 /** Tiny DOM builder. Text is always set as text, never HTML. */
@@ -18,6 +21,70 @@ function h(tag, attrs = {}, ...children) {
   }
   return el;
 }
+
+// ------------------------------------------------------------------ icons and tooltips
+
+/** A decorative Lucide icon. The control around it carries the accessible name. */
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", "i");
+  svg.innerHTML = ICONS[name] || ICONS["circle-help"]; // static, trusted markup from icons.js
+  return svg;
+}
+
+/** Replace <span data-icon="name"> placeholders in static HTML with SVG icons. */
+function hydrateIcons(root = document) {
+  root.querySelectorAll("[data-icon]").forEach((el) => el.replaceWith(icon(el.dataset.icon)));
+}
+
+let tipCount = 0;
+/** Attach a short tooltip (popover="hint" opened by interestfor) to a button or link. */
+function tip(trigger, text) {
+  if (!text) return trigger;
+  const id = `tip-${++tipCount}`;
+  const pop = h("div", { id, class: "tip" }, text);
+  pop.setAttribute("popover", "hint"); // attribute, not the IDL property (polyfill caveat)
+  trigger.setAttribute("interestfor", id);
+  // Explicit anchor so positioning works where the implicit anchor is not available.
+  trigger.style.setProperty("anchor-name", `--${id}`);
+  pop.style.setProperty("position-anchor", `--${id}`);
+  const name = (trigger.getAttribute("aria-label") || trigger.textContent || "").trim().replace(/\s+/g, " ");
+  if (name !== text) {
+    pop.setAttribute("role", "tooltip");
+    trigger.setAttribute(name ? "aria-describedby" : "aria-labelledby", id);
+  }
+  queueMicrotask(() => trigger.isConnected ? trigger.after(pop) : document.body.append(pop));
+  return trigger;
+}
+
+/** An icon chip with a tooltip: icon + short value, label on hover/focus/long-press. */
+function chip(iconName, value, label, cls = "") {
+  return tip(h("button", { type: "button", class: `chip ${cls}` }, icon(iconName), value), label);
+}
+
+/** Icon-only button with an accessible name and a tooltip of the same words. */
+function iconButton(iconName, label, onclick, cls = "iconbtn") {
+  return tip(h("button", { type: "button", class: cls, "aria-label": label, onclick }, icon(iconName)), label);
+}
+
+function loadTooltipPolyfill() {
+  if ("interestForElement" in HTMLButtonElement.prototype) return;
+  const s = document.createElement("script");
+  s.src = "/static/vendor/interestfor/interestfor.min.js";
+  document.head.append(s);
+}
+
+const TOPIC_ICON = {
+  timing: "calendar", duration: "clock", travelers: "users", budget: "wallet", pace: "gauge",
+  region: "map-pin", lodging: "bed-double", interests: "heart", other: "circle-help",
+};
 
 // ------------------------------------------------------------------ API
 
@@ -55,12 +122,16 @@ const state = {
   session: null,
   phase: "brainstorm",      // which phase new speech belongs to
   variationId: null,        // which option is on screen
+  section: null,            // which part of it (rooms, dining, ...)
+  questions: [],            // latest follow-up questions
+  questionIdx: 0,           // which question card is showing
   round: null,              // latest Round from the server
   slideIndex: 0,
-  voiceOn: true,
   speaking: false,
   config: {},
 };
+
+const currentQuestion = () => (state.phase === "answers" ? state.questions[state.questionIdx]?.question : null) || null;
 
 // ------------------------------------------------------------------ views
 
@@ -69,16 +140,15 @@ function show(name) {
   for (const v of views) $(`#view-${v}`).hidden = v !== name;
   if (name !== "show" && document.fullscreenElement) document.exitFullscreen().catch(() => {});
 }
-function working(title, sub = "This can take a minute.") {
+function working(title) {
   $("#working-title").textContent = title;
-  $("#working-sub").textContent = sub;
   show("working");
 }
 
 // ------------------------------------------------------------------ recording
 // Records in short, self-contained segments so each can be transcribed on its
-// own while the person keeps talking. Each segment is tagged with the phase and
-// the option on screen when it started.
+// own while the person keeps talking. Each segment is tagged with the phase,
+// the option on screen and the question card showing when it started.
 
 class SegmentRecorder {
   constructor(onSegment, ms = 6000) {
@@ -96,7 +166,7 @@ class SegmentRecorder {
     this.#cycle();
   }
   #cycle() {
-    const meta = { phase: state.phase, variationId: state.variationId, discard: state.speaking };
+    const meta = { phase: state.phase, variationId: state.variationId, section: state.section, question: currentQuestion(), discard: state.speaking };
     const rec = new MediaRecorder(this.stream, this.mime ? { mimeType: this.mime } : {});
     const chunks = [];
     rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
@@ -136,6 +206,8 @@ async function uploadSegment(blob, meta) {
   fd.append("audio", blob, `segment.${ext}`);
   fd.append("phase", meta.phase);
   if (meta.variationId) fd.append("variation_id", meta.variationId);
+  if (meta.question) fd.append("question", meta.question);
+  if (meta.section) fd.append("section", meta.section);
   pendingUploads++;
   const placeholder = meta.phase === "presentation" ? null : addTranscriptLine("…", true);
   try {
@@ -173,13 +245,13 @@ function sttWorker() {
     for (const resolve of jobs.values()) resolve({ type: "error", error: "Speech model unavailable" });
     jobs.clear();
     worker = null;
-    $("#mic-status").textContent = "The speech model couldn't load. You can type instead.";
+    $("#mic-status").textContent = "Voice unavailable. Type instead.";
   };
   worker.onmessage = ({ data }) => {
     if (data.type === "progress" && data.data?.status === "progress" && data.data.file?.endsWith(".onnx")) {
-      $("#mic-status").textContent = `Loading the speech model… ${Math.round(data.data.progress || 0)}%`;
+      $("#mic-status").textContent = `Loading voice ${Math.round(data.data.progress || 0)}%`;
     } else if (data.type === "ready") {
-      if (recorder.running) $("#mic-status").textContent = "Listening… tap to pause";
+      if (recorder.running) $("#mic-status").textContent = "Listening";
     } else if (data.type === "result" || data.type === "error") {
       jobs.get(data.id)?.(data);
       jobs.delete(data.id);
@@ -225,7 +297,7 @@ async function transcribeInBrowser(blob, meta) {
     }
     if (text) {
       await api(`/api/sessions/${state.session.id}/text`, {
-        method: "POST", body: { phase: meta.phase, text, variation_id: meta.variationId },
+        method: "POST", body: { phase: meta.phase, text, variation_id: meta.variationId, section: meta.section, question: meta.question },
       });
     }
     if (placeholder) text ? (placeholder.textContent = text, placeholder.classList.remove("pending")) : placeholder.remove();
@@ -256,16 +328,18 @@ function addTranscriptLine(text, pending = false) {
 }
 
 function setMic(on) {
-  $("#btn-mic").setAttribute("aria-pressed", String(on));
-  $("#btn-mic").setAttribute("aria-label", on ? "Stop recording" : "Start recording");
-  $("#mic-status").textContent = on ? "Listening… tap to pause" : "Tap to start talking";
+  const btn = $("#btn-mic");
+  btn.setAttribute("aria-pressed", String(on));
+  btn.setAttribute("aria-label", on ? "Pause" : "Start talking");
+  btn.replaceChildren(icon(on ? "mic-off" : "mic"));
+  $("#mic-status").textContent = on ? "Listening" : "";
 }
 
 $("#btn-mic").addEventListener("click", async () => {
   try {
     if (recorder.running) { recorder.stop(); setMic(false); }
     else { await recorder.start(); setMic(true); preloadBrowserWhisper(); }
-  } catch (e) { showError(new Error("Microphone access is needed to listen. " + e.message)); }
+  } catch (e) { showError(new Error("Microphone access is needed. " + e.message)); }
 });
 
 $("#type-form").addEventListener("submit", async (e) => {
@@ -274,8 +348,59 @@ $("#type-form").addEventListener("submit", async (e) => {
   if (!text) return;
   $("#type-input").value = "";
   addTranscriptLine(text);
-  await api(`/api/sessions/${state.session.id}/text`, { method: "POST", body: { phase: state.phase, text } }).catch(showError);
+  await api(`/api/sessions/${state.session.id}/text`, {
+    method: "POST", body: { phase: state.phase, text, question: currentQuestion() },
+  }).catch(showError);
 });
+$("#type-input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#type-form").requestSubmit(); }
+});
+
+// ------------------------------------------------------------------ question cards
+
+function renderQuestionDeck() {
+  const qs = state.questions;
+  $("#qdeck").hidden = !qs.length;
+  if (!qs.length) return;
+  state.questionIdx = 0;
+  $("#qtrack").replaceChildren(...qs.map((q, i) => {
+    const why = tip(h("button", { type: "button", class: "qicon", "aria-label": q.topic || "Question" }, icon(TOPIC_ICON[q.topic] || "circle-help")), q.why);
+    return h("div", { class: "qcard", "data-i": i, role: "group", "aria-label": `${i + 1} of ${qs.length}` }, why, h("p", {}, q.question));
+  }));
+  $("#qdots").replaceChildren(...qs.map(() => h("li")));
+  updateQuestionDots();
+}
+
+function updateQuestionDots() {
+  document.querySelectorAll("#qdots li").forEach((li, i) => li.classList.toggle("on", i === state.questionIdx));
+  $("#q-prev").disabled = state.questionIdx === 0;
+  $("#q-next").disabled = state.questionIdx >= state.questions.length - 1;
+}
+
+function goToQuestion(i) {
+  const n = state.questions.length;
+  if (!n) return;
+  i = Math.max(0, Math.min(n - 1, i));
+  const card = $(`#qtrack .qcard[data-i="${i}"]`);
+  const track = $("#qtrack");
+  track.scrollTo({ left: card.offsetLeft - track.offsetLeft, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  setQuestion(i);
+}
+
+function setQuestion(i) {
+  if (i === state.questionIdx) return;
+  recorder.flush(); // the answer so far belongs to the previous question
+  state.questionIdx = i;
+  updateQuestionDots();
+}
+
+$("#q-prev").addEventListener("click", () => goToQuestion(state.questionIdx - 1));
+$("#q-next").addEventListener("click", () => goToQuestion(state.questionIdx + 1));
+$("#qtrack").addEventListener("scroll", () => {
+  const t = $("#qtrack");
+  const i = Math.round(t.scrollLeft / Math.max(1, t.clientWidth));
+  if (i !== state.questionIdx) setQuestion(i);
+}, { passive: true });
 
 // ------------------------------------------------------------------ home
 
@@ -283,18 +408,15 @@ async function startSession() {
   state.session = await api("/api/sessions", { method: "POST" });
   history.replaceState(null, "", `#${state.session.id}`);
   openListen("brainstorm");
+  $("#btn-mic").click(); // the home button means "start talking"
 }
 
 function openListen(phase) {
   state.phase = phase;
   state.variationId = null;
   $("#live-transcript").replaceChildren();
-  const brainstorm = phase === "brainstorm";
-  $("#listen-eyebrow").textContent = brainstorm ? "Brainstorm" : "Your answers";
-  $("#listen-title").textContent = brainstorm ? "I'm listening." : "Tell me more.";
-  $("#listen-hint").textContent = brainstorm
-    ? "Where, when, who, what you love, what you don't. Half-formed ideas are perfect."
-    : "Answer any of the questions, in any order. Skip what you don't know yet.";
+  if (phase === "answers") renderQuestionDeck();
+  else $("#qdeck").hidden = true;
   show("listen");
 }
 
@@ -304,7 +426,7 @@ $("#btn-done-talking").addEventListener("click", async () => {
   const btn = $("#btn-done-talking");
   btn.disabled = true;
   try {
-    working("Listening back", "Shaping your brief.");
+    working("Listening back");
     await waitForUploads();
     recorder.stop(); setMic(false);
     const update = await api(`/api/sessions/${state.session.id}/analyze`, { method: "POST" });
@@ -317,148 +439,92 @@ $("#btn-done-talking").addEventListener("click", async () => {
 
 function renderBrief(update) {
   const b = update.brief;
+  state.questions = update.follow_up_questions || [];
   $("#brief-ack").textContent = update.agent_acknowledgement;
   $("#brief-summary").textContent = b.summary;
   const levels = ["open", "directional", "focused", "specific"];
   document.querySelectorAll("#spec-meter li").forEach((li) => {
     li.classList.toggle("on", levels.indexOf(li.dataset.level) <= levels.indexOf(b.specificity));
   });
+  $("#spec-meter").setAttribute("aria-label", `How defined: ${b.specificity}`);
   const facts = [
-    ["Places", b.destinations_mentioned.join(", ")], ["When", b.timing], ["How long", b.duration],
-    ["Who", b.travelers], ["Budget", b.budget], ["Pace", b.pace], ["Stay", b.lodging_style],
-    ["Loves", b.interests.join(", ")], ["Must have", b.must_haves.join(", ")], ["Avoid", b.avoid.join(", ")],
+    ["map-pin", b.destinations_mentioned.join(", "), "Places"], ["calendar", b.timing, "When"], ["clock", b.duration, "How long"],
+    ["users", b.travelers, "Who"], ["wallet", b.budget, "Budget"], ["gauge", b.pace, "Pace"], ["bed-double", b.lodging_style, "Stay"],
+    ...b.interests.map((x) => ["heart", x, "Loves"]), ...b.must_haves.map((x) => ["star", x, "Must have"]),
+    ...b.avoid.map((x) => ["ban", x, "Avoid", "avoid"]),
   ].filter(([, v]) => v);
-  $("#brief-facts").replaceChildren(...facts.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
-  $("#questions").replaceChildren(...update.follow_up_questions.map((q) => h("li", {}, q.question, h("span", {}, q.why))));
+  $("#brief-facts").replaceChildren(...facts.map(([ic, v, label, cls]) => chip(ic, v, label, cls)));
+  $("#questions").replaceChildren(...state.questions.map((q) => h("li", {},
+    h("span", { class: "qicon-sm", "aria-hidden": "true" }, icon(TOPIC_ICON[q.topic] || "circle-help")), q.question)));
+  $("#btn-answer").hidden = !state.questions.length;
   show("brief");
-  if (state.voiceOn) speak(`${update.agent_acknowledgement} ${update.follow_up_questions.map((q) => q.question).join(" ")}`);
 }
 
-$("#btn-answer").addEventListener("click", () => { stopSpeaking(); openListen("answers"); });
+$("#btn-answer").addEventListener("click", () => { stopSpeaking(); openListen("answers"); $("#btn-mic").click(); });
 $("#btn-show").addEventListener("click", () => { stopSpeaking(); nextRound().catch(showError); });
 
 // ------------------------------------------------------------------ presentation
 
+const deck = createDeck({
+  h, icon, chip, tip, api,
+  config: () => state.config,
+  onSlide: (vid, section) => {
+    if (vid === state.variationId && section === state.section) return;
+    recorder.flush(); // close the segment for what was on screen
+    state.variationId = vid;
+    state.section = section;
+    state.phase = section === "close" ? "feedback" : "presentation";
+  },
+  onPlan: (v) => openPlan(v),
+  onDone: (reply, actions) => submitFeedback(reply, actions),
+});
+
 async function nextRound() {
-  working("Curating your journeys", "Choosing destinations, routes and the story for each one.");
+  working("Curating journeys");
   try {
-    state.round = await api(`/api/sessions/${state.session.id}/variations`, { method: "POST" });
+    const round = await api(`/api/sessions/${state.session.id}/variations`, { method: "POST" });
+    // Rich content for every option, in parallel. An option that fails still shows its overview.
+    const opts = round.variations.variations;
+    let done = 0;
+    const progress = () => { $("#working-title").textContent = `Curating journeys ${done}/${opts.length}`; };
+    progress();
+    round.showcases = round.showcases || {};
+    await Promise.allSettled(opts.map(async (v) => {
+      try {
+        round.showcases[v.id] = await api(`/api/sessions/${state.session.id}/showcase/${encodeURIComponent(v.id)}`, { method: "POST" });
+      } catch (e) { console.warn("showcase failed", v.id, e); }
+      done++; progress();
+    }));
+    state.round = round;
   } catch (e) { show("brief"); throw e; }
   startShow();
 }
 
-function slides() {
-  const r = state.round.variations;
-  return [{ kind: "intro" }, ...r.variations.map((v) => ({ kind: "option", v })), { kind: "close" }];
-}
-
 async function startShow() {
-  state.slideIndex = 0;
   state.phase = "presentation";
+  state.variationId = state.section = null;
+  $("#caption").textContent = "";
   show("show");
   document.documentElement.requestFullscreen?.().catch(() => {});
-  try { await recorder.start(); } catch (e) { $("#caption").textContent = "Microphone is off. You can still react in the last slide."; }
-  renderSlide("forward");
-}
-
-function goTo(index) {
-  const all = slides();
-  if (index < 0 || index >= all.length || index === state.slideIndex) return;
-  const dir = index > state.slideIndex ? "forward" : "backward";
-  recorder.flush(); // close the segment for the option that was on screen
-  state.slideIndex = index;
-  renderSlide(dir);
-}
-
-function renderSlide(direction) {
-  stopSpeaking();
-  const all = slides();
-  const s = all[state.slideIndex];
-  state.variationId = s.kind === "option" ? s.v.id : null;
-  state.phase = s.kind === "close" ? "feedback" : "presentation";
-  $("#slide-count").textContent = `${state.slideIndex + 1} / ${all.length}`;
-  const update = () => {
-    const el = s.kind === "option" ? optionSlide(s.v, state.slideIndex, all.length - 2) : s.kind === "intro" ? introSlide() : closeSlide();
-    $("#slide").replaceWith(el);
-    if (s.kind === "option") drawMap(s.v);
-  };
-  if (document.startViewTransition) document.startViewTransition({ update, types: [direction] });
-  else update();
-
-  const text = s.kind === "option" ? s.v.narration : s.kind === "intro" ? state.round.variations.round_intro : state.round.variations.closing_prompt;
-  if (state.voiceOn) setTimeout(() => speak(text), 500);
-}
-
-const roman = (n) => ["I", "II", "III", "IV", "V", "VI"][n - 1] || n;
-
-function introSlide() {
-  return h("div", { id: "slide", class: "slide text-only" },
-    h("div", { class: "bg", style: "background: radial-gradient(circle at 30% 30%, #2a2414, #000 70%)" }),
-    h("div", { class: "content" },
-      h("div", {},
-        h("p", { class: "eyebrow" }, `Round ${state.round.number}`),
-        h("h1", {}, state.round.number === 1 ? "A few journeys, chosen for you" : "Closer to what you love"),
-        h("p", { class: "tagline" }, state.round.variations.round_intro),
-        h("div", { class: "slide-actions" }, h("button", { class: "btn gold", onclick: () => goTo(1) }, "Begin")))));
-}
-
-function optionSlide(v, index, total) {
-  const bg = h("div", { class: "bg" });
-  const credit = h("div", { class: "credit" });
-  loadImage(v.stops[0]?.wikipedia_title || v.stops[0]?.name, bg, credit);
-  const facts = h("dl", { class: "facts" },
-    h("dt", {}, "Best time"), h("dd", {}, v.best_season),
-    h("dt", {}, "Budget"), h("dd", {}, v.budget_per_person),
-    h("dt", {}, "Getting there"), h("dd", {}, v.travel_effort));
-  return h("div", { id: "slide", class: "slide" },
-    bg, h("div", { class: "shade" }),
-    h("div", { class: "content" },
-      h("div", {},
-        h("p", { class: "eyebrow" }, `Journey ${roman(index)} of ${roman(total)} · ${v.differs_by}`),
-        h("p", { class: "route" }, v.stops.map((s) => s.nights ? `${s.name} · ${s.nights}n` : s.name).join("  →  ")),
-        h("h1", {}, v.title),
-        h("p", { class: "tagline" }, v.tagline),
-        h("div", { class: "mood" }, v.mood_words.map((w) => h("span", {}, w))),
-        h("ul", { class: "highlights" }, v.highlights.map((x) => h("li", {}, x))),
-        h("p", { class: "why" }, v.why_it_fits),
-        h("div", { class: "slide-actions" },
-          h("button", { class: "btn gold", onclick: () => openPlan(v) }, "Plan this journey"),
-          h("button", { class: "btn ghost", onclick: () => speak(v.narration) }, "Hear it again"))),
-      h("div", { class: "side" }, h("div", { class: "map", id: "map" }), facts)),
-    credit);
-}
-
-function closeSlide() {
-  const reply = h("p", { class: "reply" });
-  const actions = h("div", { class: "slide-actions" },
-    h("button", { class: "btn gold", onclick: () => submitFeedback(reply, actions) }, "Here's what I think"));
-  return h("div", { id: "slide", class: "slide text-only" },
-    h("div", { class: "bg", style: "background: radial-gradient(circle at 70% 40%, #2a2414, #000 70%)" }),
-    h("div", { class: "content" },
-      h("div", {},
-        h("p", { class: "eyebrow" }, "Your reactions"),
-        h("h1", {}, "Which stayed with you?"),
-        h("p", { class: "tagline" }, state.round.variations.closing_prompt),
-        h("p", { class: "muted" }, "Say it out loud, then press the button. For example: “I loved the second one, let's plan it, directional is enough.”"),
-        reply, actions)));
+  try { await recorder.start(); } catch { $("#caption").textContent = "Mic off"; }
+  await deck.show(state.round);
 }
 
 async function submitFeedback(replyEl, actionsEl) {
   stopSpeaking();
-  actionsEl.replaceChildren(h("span", { class: "muted" }, "Thinking about what you said…"));
+  actionsEl.replaceChildren(h("div", { class: "spinner", "aria-label": "Thinking" }));
   try {
     await waitForUploads();
     const fb = await api(`/api/sessions/${state.session.id}/feedback`, { method: "POST" });
     replyEl.textContent = fb.agent_reply;
-    if (state.voiceOn) speak(fb.agent_reply);
     const chosen = state.round.variations.variations.find((v) => v.id === fb.chosen_variation_id);
     const buttons = [];
     if (fb.decision === "plan" && chosen) {
-      buttons.push(h("button", { class: "btn gold", onclick: () => openPlan(chosen, fb.plan_level) }, `Plan “${chosen.title}”`));
-      buttons.push(h("button", { class: "btn ghost", onclick: () => nextRound().catch(showError) }, "Show me another round first"));
+      buttons.push(h("button", { class: "btn gold", onclick: () => openPlan(chosen, fb.plan_level) }, icon("route"), "Plan it"));
+      buttons.push(iconButton("sparkles", "Another round", () => nextRound().catch(showError)));
     } else {
-      buttons.push(h("button", { class: "btn gold", onclick: () => nextRound().catch(showError) },
-        fb.decision === "widen" ? "Show me something different" : "Show me the refined options"));
+      buttons.push(h("button", { class: "btn gold", onclick: () => nextRound().catch(showError) }, icon("sparkles"),
+        fb.decision === "widen" ? "Something different" : "Refine"));
     }
     actionsEl.replaceChildren(...buttons);
   } catch (e) {
@@ -467,87 +533,10 @@ async function submitFeedback(replyEl, actionsEl) {
   }
 }
 
-$("#btn-prev").addEventListener("click", () => goTo(state.slideIndex - 1));
-$("#btn-next").addEventListener("click", () => goTo(state.slideIndex + 1));
-$("#btn-exit").addEventListener("click", () => { stopSpeaking(); recorder.stop(); show("brief"); });
-$("#btn-voice").addEventListener("click", (e) => {
-  state.voiceOn = !state.voiceOn;
-  e.currentTarget.setAttribute("aria-pressed", String(state.voiceOn));
-  e.currentTarget.textContent = state.voiceOn ? "Voice on" : "Voice off";
-  if (!state.voiceOn) stopSpeaking();
-});
-document.addEventListener("keydown", (e) => {
-  if ($("#view-show").hidden || e.target.closest("input, textarea")) return;
-  if (e.key === "ArrowRight" || e.key === "PageDown") goTo(state.slideIndex + 1);
-  if (e.key === "ArrowLeft" || e.key === "PageUp") goTo(state.slideIndex - 1);
-  if (e.key === " ") { e.preventDefault(); stopSpeaking(); }
-});
+$("#btn-exit").addEventListener("click", () => { recorder.stop(); show("brief"); });
 
-// ------------------------------------------------------------------ images and maps
-
-const imageCache = new Map();
-async function loadImage(title, bgEl, creditEl) {
-  if (!title) return;
-  try {
-    if (!imageCache.has(title)) {
-      const res = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replaceAll(" ", "_"))}`);
-      imageCache.set(title, res.ok ? await res.json() : null);
-    }
-    const page = imageCache.get(title);
-    const src = page?.originalimage?.source || page?.thumbnail?.source;
-    if (!src) return;
-    bgEl.style.backgroundImage = `url("${src}")`;
-    creditEl.replaceChildren("Photo: ", h("a", { href: page.content_urls?.desktop?.page, target: "_blank", rel: "noopener" }, "Wikipedia / Wikimedia Commons"));
-  } catch { /* the gradient stays */ }
-}
-
-let map;
-function drawMap(v) {
-  if (!window.L || !document.getElementById("map")) return;
-  map?.remove();
-  map = L.map("map", { zoomControl: false, attributionControl: true, scrollWheelZoom: false });
-  L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; CARTO',
-  }).addTo(map);
-  const pts = v.stops.map((s) => [s.latitude, s.longitude]);
-  pts.forEach((p, i) => L.circleMarker(p, { radius: 7, color: "#c9a45c", fillColor: "#c9a45c", fillOpacity: 0.9 })
-    .addTo(map).bindTooltip(v.stops[i].name, { permanent: true, direction: "right", className: "" }));
-  if (pts.length > 1) L.polyline(pts, { color: "#c9a45c", weight: 2, dashArray: "4 6" }).addTo(map);
-  if (pts.length === 1) map.setView(pts[0], 8);
-  else map.fitBounds(pts, { padding: [40, 40] });
-}
-
-// ------------------------------------------------------------------ voice (browser speech synthesis)
-
-let voice;
-function pickVoice() {
-  const voices = speechSynthesis.getVoices().filter((v) => v.lang.startsWith("en"));
-  const preferred = ["Daniel", "Google UK English Male", "Serena", "Arthur", "Samantha", "Google US English"];
-  voice = preferred.map((n) => voices.find((v) => v.name.includes(n))).find(Boolean) || voices[0];
-}
-if ("speechSynthesis" in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
-
-function speak(text) {
-  if (!("speechSynthesis" in window) || !text) return;
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  if (voice) u.voice = voice;
-  u.rate = 0.95;
-  // Keep what the traveler said before the voice started; drop what the mic heard while it spoke.
-  u.onstart = () => { state.speaking = true; recorder.flush(false); $("#show-mic").classList.add("paused"); };
-  const done = () => {
-    if (!state.speaking) return;
-    state.speaking = false; recorder.flush(true); $("#show-mic").classList.remove("paused");
-  };
-  u.onend = done;
-  u.onerror = done;
-  speechSynthesis.speak(u);
-}
-function stopSpeaking() {
-  if ("speechSynthesis" in window) speechSynthesis.cancel();
-  if (state.speaking) { state.speaking = false; recorder.flush(true); }
-  $("#show-mic").classList.remove("paused");
-}
+// No spoken voiceover: the presentation is visual. The recorder keeps listening.
+function stopSpeaking() {}
 
 // ------------------------------------------------------------------ plan
 
@@ -556,59 +545,66 @@ function openPlan(v, level) {
   stopSpeaking();
   recorder.stop();
   planVariation = v;
-  $("#plan-title").textContent = `${v.title}: how much detail would you like?`;
+  $("#plan-title").textContent = v.title;
   $("#plan-out").replaceChildren();
   document.querySelectorAll(".level").forEach((b) => b.setAttribute("aria-pressed", "false"));
   show("plan");
   if (level) makePlan(level);
 }
 
-document.querySelectorAll(".level").forEach((btn) => btn.addEventListener("click", () => makePlan(btn.dataset.level)));
+document.querySelectorAll(".level").forEach((btn) => {
+  btn.prepend(icon(btn.dataset.iconName));
+  tip(btn, btn.dataset.tip);
+  btn.addEventListener("click", () => makePlan(btn.dataset.level));
+});
 
 async function makePlan(level) {
   document.querySelectorAll(".level").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.level === level)));
   const out = $("#plan-out");
-  out.replaceChildren(h("div", { class: "center" }, h("div", { class: "spinner" }),
-    h("p", { class: "muted" }, "Researching hotels, flights and tables. This takes a minute or two.")));
+  const status = h("p", { class: "muted" }, "Researching");
+  out.replaceChildren(h("div", { class: "center" }, h("div", { class: "spinner" }), status));
   try {
     const body = { variation_id: planVariation.id, level };
     await api(`/api/sessions/${state.session.id}/plan/research`, { method: "POST", body });
-    out.querySelector("p").textContent = "Research done. Writing your plan…";
+    status.textContent = "Writing";
     const plan = await api(`/api/sessions/${state.session.id}/plan`, { method: "POST", body });
     out.replaceChildren(...renderPlan(plan));
-    $("#plan-title").textContent = planVariation.title;
   } catch (e) { out.replaceChildren(); showError(e); }
 }
 
 const link = (text, url) => (url ? h("a", { href: url, target: "_blank", rel: "noopener" }, text) : text);
-const table = (head, rows) => h("table", {}, h("thead", {}, h("tr", {}, head.map((x) => h("th", {}, x)))),
-  h("tbody", {}, rows.map((r) => h("tr", {}, r.map((c) => h("td", {}, c ?? ""))))));
+const table = (head, rows) => h("div", { class: "tablewrap" }, h("table", {},
+  h("thead", {}, h("tr", {}, head.map((x) => h("th", {}, x)))),
+  h("tbody", {}, rows.map((r) => h("tr", {}, r.map((c) => h("td", {}, c ?? "")))))));
 
 function renderPlan(p) {
   const parts = [
-    h("p", { class: "lede" }, p.summary),
-    h("p", { class: "muted" }, `${p.total_nights} nights · ${p.budget_estimate} · level: ${p.level}`),
-    h("div", { class: "actions plan-actions" }, h("button", { class: "btn ghost", onclick: () => window.print() }, "Print or save as PDF")),
+    h("p", {}, p.summary),
+    h("div", { class: "chips plan-actions" },
+      chip("moon", `${p.total_nights}`, "Nights"),
+      chip("wallet", p.budget_estimate, "Budget"),
+      iconButton("printer", "Print or save as PDF", () => window.print())),
   ];
-  const section = (title, ...body) => parts.push(h("section", {}, h("h3", {}, title), ...body));
-  section("Flights", table(["Route", "Carriers", "Time", "Notes"], p.flights.map((f) => [
+  const section = (iconName, title, ...body) => parts.push(h("section", {}, h("h3", {}, icon(iconName), title), ...body));
+  section("plane", "Flights", table(["Route", "Airlines", "Time", ""], p.flights.map((f) => [
     link(`${f.origin} → ${f.destination}`, f.search_url), f.suggested_carriers.join(", "), f.typical_duration,
     [f.departure_window, f.notes].filter(Boolean).join(". ")])));
-  section("Where to stay", table(["Stop", "Nights", "Hotel", "Area", "Price", "Why"], p.stays.flatMap((s) => s.hotels.map((ho, i) => [
+  section("bed-double", "Stays", table(["", "Nights", "Hotel", "Area", "Price", ""], p.stays.flatMap((s) => s.hotels.map((ho, i) => [
     i === 0 ? s.stop : "", i === 0 ? s.nights : "", link(ho.name, ho.url), ho.area, ho.price_band,
     [ho.why, ho.room_suggestion].filter(Boolean).join(". ")]))));
-  if (p.transfers.length) section("Getting between stops", table(["From", "To", "How", "Time", "Notes"], p.transfers.map((t) => [
+  if (p.transfers.length) section("car", "Transfers", table(["From", "To", "How", "Time", ""], p.transfers.map((t) => [
     t.origin, t.destination, [t.primary_mode, t.alternative_mode && `or ${t.alternative_mode}`].filter(Boolean).join(" "), t.duration, t.notes])));
-  if (p.days.length) section("Day by day", ...p.days.map((d) => h("div", { class: "day" },
-    h("b", {}, `Day ${d.day}`),
-    h("div", {}, h("strong", {}, `${d.location}: ${d.theme}`),
+  const tod = { morning: "sunrise", afternoon: "sun-medium", evening: "moon" };
+  if (p.days.length) section("calendar", "Days", ...p.days.map((d) => h("div", { class: "day" },
+    h("b", {}, d.day),
+    h("div", {}, h("strong", {}, `${d.location} · ${d.theme}`),
       d.anchor_activity && h("div", {}, d.anchor_activity),
-      ["morning", "afternoon", "evening"].filter((k) => d[k]).map((k) => h("div", { class: "muted" }, `${k[0].toUpperCase() + k.slice(1)}: ${d[k]}`))))));
-  if (p.dining.length) section("Where to eat", table(["Stop", "Place", "Kind", "Meal", "Book ahead", "Why"], p.dining.map((d) => [
-    d.stop, link(d.name, d.url), d.kind, d.meal, d.reservation_needed ? "Yes" : "No", d.why])));
-  section("Practical", h("ul", {}, p.practical.map((x) => h("li", {}, x))));
-  section("Booking checklist", h("ol", {}, p.booking_checklist.map((x) => h("li", {}, x))));
-  section("Check before booking", h("ul", { class: "caveat" }, p.caveats.map((x) => h("li", {}, x))));
+      Object.keys(tod).filter((k) => d[k]).map((k) => h("div", { class: "tod" }, icon(tod[k]), d[k]))))));
+  if (p.dining.length) section("utensils", "Dining", table(["", "Place", "Kind", "Meal", "Book", ""], p.dining.map((d) => [
+    d.stop, link(d.name, d.url), d.kind, d.meal, d.reservation_needed ? "Yes" : "", d.why])));
+  section("info", "Practical", h("ul", {}, p.practical.map((x) => h("li", {}, x))));
+  section("list-checks", "Book in this order", h("ol", {}, p.booking_checklist.map((x) => h("li", {}, x))));
+  section("triangle-alert", "Check first", h("ul", { class: "caveat" }, p.caveats.map((x) => h("li", {}, x))));
   return parts;
 }
 
@@ -617,23 +613,26 @@ function renderPlan(p) {
 async function resume(id) {
   const s = await api(`/api/sessions/${id}`);
   state.session = s;
+  const latestBrief = s.rounds.at(-1)?.feedback ? null : s.brief_update;
   if (s.rounds.length) {
     state.round = s.rounds.at(-1);
     if (s.brief_update) renderBrief(s.brief_update);
     stopSpeaking();
     startShow();
-  } else if (s.brief_update) renderBrief(s.brief_update);
+  } else if (latestBrief) renderBrief(latestBrief);
   else openListen("brainstorm");
 }
 
 async function boot() {
+  hydrateIcons();
+  loadTooltipPolyfill();
   const cfg = await api("/api/config").catch(() => null);
   state.config = cfg || {};
   if (cfg?.access_code_required && !localStorage.getItem("travia-code")) { show("home"); askForCode(); return; }
   if (cfg && (cfg.mock_llm || cfg.mock_stt)) {
     const badge = $("#mode-badge");
     badge.hidden = false;
-    badge.textContent = [cfg.mock_llm && "mock planner", cfg.mock_stt && "mock transcription"].filter(Boolean).join(" · ");
+    badge.textContent = [cfg.mock_llm && "mock planner", cfg.mock_stt && "mock voice"].filter(Boolean).join(" · ");
   }
   const id = location.hash.slice(1);
   if (id) return resume(id).catch((e) => { showError(e); show("home"); });
@@ -643,7 +642,8 @@ async function boot() {
     $("#recent").hidden = false;
     $("#recent-list").replaceChildren(...recent.slice(0, 5).map((r) => h("li", {},
       h("a", { href: `#${r.id}`, onclick: () => setTimeout(() => location.reload()) },
-        r.summary || "Untitled brainstorm", h("span", { class: "muted" }, `  ·  ${new Date(r.created_at * 1000).toLocaleDateString()} · ${r.rounds} rounds`)))));
+        icon("compass"), h("span", {}, r.summary || "Untitled"),
+        h("small", { class: "muted" }, new Date(r.created_at * 1000).toLocaleDateString())))));
   }
 }
 boot();

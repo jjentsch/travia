@@ -16,6 +16,8 @@ create table if not exists public.segments (
   text text not null,
   round integer not null default 0,
   variation_id text,
+  question text,
+  section text,
   at double precision not null
 );
 
